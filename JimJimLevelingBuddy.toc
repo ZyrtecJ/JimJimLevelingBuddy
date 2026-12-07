@@ -1,0 +1,47 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: JimJimLevelingBuddy
+## Notes: In-game leveling guides
+## Author: JimJim
+## Version: v1.0.0
+## Category: Quests
+## OptionalDeps: Questie, RXPGuides_Themes
+## SavedVariables: JJLBData, JJLBDB, JJLBSettings, JJLBString
+## SavedVariablesPerCharacter: JJLBCData, JJLBCTrackingData, JJLBCSettings
+
+libs\embeds_Mainline.xml
+locale\enUS.lua
+UI\includes.xml
+
+Locale.lua
+Themes.lua
+Communications.lua
+RXPGuides.lua
+GuideWindow.lua
+Help.lua
+SettingsPanel.lua
+
+DB\forever.xml
+
+HSBatching.lua
+QuestLog.lua
+ActiveItemFrame.lua
+LevelingTracker.lua
+Timers.lua
+Targeting.lua
+Tips.lua
+InventoryManager.lua
+
+map.lua
+functions.lua
+GuideLoader.lua
+SmartStart.lua
+
+Guides\GuideList-forever.xml
+
+Talents.lua
+Guides\Talents\classic.xml
+
+ItemUpgrades.lua
+
+CptStadicsVendorTreasures.lua
