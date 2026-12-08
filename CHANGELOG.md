@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.1 (2026-12-08)
+
+- Added WoW Forever addon metadata to `JimJimLevelingBuddy.toc` (`IconTexture`, WoW Forever `Notes`, `X-Flavor: Forever`, `X-Category`, and `X-Website`, keeping `Interface: 16001` / `AllowLoadGameType: camelot`).
+- Excluded `.github/**` and `*.psd` source files (`Textures/DarkMode/CLASS_ICONS.psd`) from packaged release archives via `.gitattributes`.
+- Updated `README.md` with documentation for the four main-frame footer buttons (`Smart Sync`, `Pause/Resume`, `Cancel Guide`, `Hide Window`) and new slash commands (`/jjlb smartsync`, `/jjlb pause`, `/jjlb resume`, `/jjlb cancel`).
+- Fixed line-ending preservation in `release.ps1` when updating `## Version:` in `JimJimLevelingBuddy.toc`.
+
 ## v1.0.0 (2026-12-06)
 
 - Initial release of **JimJimLevelingBuddy** for **World of Warcraft: Forever** (`Interface: 16001` / `camelot`), English-only.

@@ -15,7 +15,7 @@ if (-not (Test-Path -LiteralPath $tocPath)) {
 
 # Update ## Version in .toc
 $toc = Get-Content -LiteralPath $tocPath -Raw
-$updated = [regex]::Replace($toc, '(?m)^## Version:.*$', "## Version: $tag")
+$updated = [regex]::Replace($toc, '(?m)^## Version:[^\r\n]*', "## Version: $tag")
 if ($updated -ne $toc) {
     [System.IO.File]::WriteAllText($tocPath, $updated, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "Updated JimJimLevelingBuddy.toc Version to $tag"

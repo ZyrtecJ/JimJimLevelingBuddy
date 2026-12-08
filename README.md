@@ -10,7 +10,8 @@ An English-only in-game leveling, dungeon, and class quest guide addon built exc
 - **Dungeon Quest Guides** — 16 Alliance and 16 Horde dungeon routes under `JimJimLevelingBuddy Dungeons (A)/(H)`, plus Camelot/Forever required vs. optional dungeon selection support.
 - **Dedicated Class Quest Guides** — Separate class quest group (`JimJimLevelingBuddy Class Quests`), starting with the WoW Forever Rogue weapon quest chain:
   - *The Horn of Xelthos (20–25)* → *The Eye of Bhossca (25–35, Ruby-Adorned Blade)*
-- **Smart Start (`/jjlb smartstart`)** — Automatically picks the best 1–60 chapter and jumps to your first unfinished step based on your character's level, race, current zone, quest log, and completed quests.
+- **Smart Sync / Smart Start (`/jjlb smartsync` or `/jjlb smartstart`)** — Automatically picks the best 1–60 chapter and jumps to your first unfinished step based on your character's level, race, current zone, quest log, and completed quests.
+- **Main Frame Quick-Action Buttons (V1 & V2)** — Built-in footer buttons to **Smart Sync** a new guide, **Pause / Resume** the current guide (pauses tracking, arrow, and automation), **Cancel** the current guide, or **Hide** the window.
 - **Built-in Quality-of-Life Modules**
   - Waypoint navigation arrow & world map / minimap pins
   - Quest automation, gossip/flight-path/hearthstone helpers, and orphaned quest cleanup
@@ -36,7 +37,9 @@ An English-only in-game leveling, dungeon, and class quest guide addon built exc
 | Command | Description |
 | --- | --- |
 | `/jjlb` (or `/jimjim`, `/jimjimlevelingbuddy`) | Open general addon settings |
-| `/jjlb smartstart` (or `/jjlb smart`) | Auto-pick the best 1–60 guide and step for your character |
+| `/jjlb smartsync` (or `/jjlb smartstart`, `/jjlb smart`) | Auto-pick the best 1–60 guide and step for your character |
+| `/jjlb pause` \| `resume` | Pause or resume the current guide (tracking, arrow, automation) |
+| `/jjlb cancel` | Unload the current guide |
 | `/jjlb import` | Open the Guide Importer window |
 | `/jjlb splits` | Toggle Level Splits on or off |
 | `/jjlb show` \| `hide` \| `toggle` | Toggle all enabled frames |

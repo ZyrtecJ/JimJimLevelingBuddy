@@ -1,5 +1,7 @@
 .github export-ignore
+.github/** export-ignore
 .gitignore export-ignore
 .gitattributes export-ignore
 release.ps1 export-ignore
 *.zip export-ignore
+*.psd export-ignore

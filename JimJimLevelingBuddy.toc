@@ -1,10 +1,14 @@
 ## Interface: 16001
 ## AllowLoadGameType: camelot
 ## Title: JimJimLevelingBuddy
-## Notes: In-game leveling guides
+## Notes: In-game leveling, dungeon, and class quest guides for World of Warcraft: Forever
 ## Author: JimJim
-## Version: v1.0.0
+## Version: v1.0.1
+## IconTexture: Interface\AddOns\JimJimLevelingBuddy\Textures\rxp_logo-64
 ## Category: Quests
+## X-Category: Questing & Leveling
+## X-Flavor: Forever
+## X-Website: https://github.com/ZyrtecJ/JimJimLevelingBuddy
 ## OptionalDeps: Questie, RXPGuides_Themes
 ## SavedVariables: JJLBData, JJLBDB, JJLBSettings, JJLBString
 ## SavedVariablesPerCharacter: JJLBCData, JJLBCTrackingData, JJLBCComms, JJLBCSettings
