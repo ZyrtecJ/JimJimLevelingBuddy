@@ -20,7 +20,9 @@ These are inefficient areas that we skip if you are missing quest chains or if y
 
 H[L"What are the command line options?"] = L[[
 |cff909090/jjlb|r (or |cff909090/jimjim|r, |cff909090/jimjimlevelingbuddy|r) - Open general addon settings
-|cff909090/jjlb smartstart|r - Auto-pick the best 1-60 guide and step for your character
+|cff909090/jjlb smartstart||smartsync|r - Auto-pick the best 1-60 guide and step for your character
+|cff909090/jjlb pause||resume|r - Pause or resume the current guide
+|cff909090/jjlb cancel|r - Unload the current guide
 |cff909090/jjlb import|r - Open Import Guide interface
 |cff909090/jjlb debug|r - enable debugging output
 |cff909090/jjlb splits|r - Toggle Level Splits on or off, if enabled

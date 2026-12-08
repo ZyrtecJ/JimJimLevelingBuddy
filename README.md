@@ -18,7 +18,7 @@ An English-only in-game leveling, dungeon, and class quest guide addon built exc
   - Leveling tracker, level splits, item upgrade tooltips, vendor treasures, and inventory junk management
 - **Lightweight & Self-Contained**
   - Stripped down to WoW Forever (`16001`) + English only (~15 MB total).
-  - Completely offline — all addon-to-addon comms (`AceComm-3.0`) and external chat broadcasts removed.
+  - JJLB-only party sync (`JJLBComms` / `JJLBLTComms`) for version checks, V2 Active Party Steps, group target marking, and leveling report inspections — completely isolated from RestedXP.
   - Isolated `JJLB*` SavedVariables and global frame names so it won't conflict with other guide addons.
 
 ## Installation

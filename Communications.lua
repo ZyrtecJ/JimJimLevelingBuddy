@@ -2,23 +2,62 @@ local _, addon = ...
 
 local _G = _G
 
-local fmt, tostr = string.format, tostring
+local fmt, mrand, smatch, sbyte, tostr = string.format, math.random, string.match, string.byte, tostring
+
 local GetNumGroupMembers, GetTime, pcall = _G.GetNumGroupMembers, _G.GetTime, _G.pcall
-local UnitXP, UnitXPMax = _G.UnitXP, _G.UnitXPMax
+local UnitXP, UnitXPMax, UnitName, UnitClassBase = _G.UnitXP, _G.UnitXPMax, _G.UnitName, _G.UnitClassBase
+UnitName = addon.GetUnitName
+
+local SendChatMessage = C_ChatInfo and C_ChatInfo.SendChatMessage or _G.SendChatMessage
 
 local L = addon.locale.Get
+
 local AceGUI = LibStub("AceGUI-3.0")
 
--- Local utility/dialog module (addon-to-addon comms removed; AceSerializer kept for local export/import)
-addon.comms = addon:NewModule("Communications", "AceSerializer-3.0")
+addon.comms = addon:NewModule("Communications", "AceEvent-3.0", "AceComm-3.0", "AceSerializer-3.0")
 
+-- JJLB-only addon comms prefix (isolated from RestedXP)
+addon.comms._commPrefix = "JJLBComms"
 addon.comms.state = {
     rxpGroupDetected = false,
     updateFound = {guide = false, addon = false},
     group = {leader = nil, members = {}, hasRXP = false}
 }
 
+local function announceLevelUp(message)
+    if not message then return end
+
+    if GetNumGroupMembers() > 0 then
+        if addon.settings.profile.enableLevelUpAnnounceGroup then SendChatMessage(message, "PARTY", nil) end
+    else
+        if addon.settings.profile.enableLevelUpAnnounceSolo then SendChatMessage(message, "EMOTE", nil) end
+    end
+
+    if addon.settings.profile.enableLevelUpAnnounceGuild and IsInGuild() then SendChatMessage(message, "GUILD", nil) end
+end
+
 function addon.comms:Setup()
+    local defaults = {profile = {announcements = {}, players = {}}}
+
+    self.db = LibStub("AceDB-3.0"):New("JJLBCComms", defaults)
+    self.players = self.db.profile.players
+
+    -- These shouldn't trigger at max level, but disabling for optimization
+    if addon.player.level < addon.player.maxlevel then
+        self:RegisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
+        self:RegisterEvent("QUEST_TURNED_IN")
+        self:RegisterEvent("PLAYER_LEVEL_UP")
+    end
+
+    -- Leave addon or guide version checks even if max level
+    self:RegisterEvent("GROUP_FORMED")
+    self:RegisterEvent("GROUP_LEFT")
+    self:RegisterEvent("GROUP_ROSTER_UPDATE")
+    self:RegisterEvent("PLAYER_ENTERING_WORLD")
+    self:RegisterEvent("PLAYER_REGEN_ENABLED")
+
+    self:RegisterComm(self._commPrefix)
+
     -- Update Feedback Report into GuideWindow context menu, load order workaround
     if addon.RXPFrame and addon.RXPFrame.bottomMenu then
         for i, m in ipairs(addon.RXPFrame.bottomMenu) do
@@ -28,10 +67,351 @@ function addon.comms:Setup()
             end
         end
     end
+
+    addon.comms:UpdateDB()
 end
 
-function addon.comms:AnnounceStepEvent()
-    -- Comms / party step announcements disabled
+function addon.comms:UpdateDB()
+    local abs = math.abs
+    for _, data in pairs(self.players) do
+        if data.timePlayed < 0 then data.timePlayed = abs(data.timePlayed) end
+
+        -- Initial logic didn't calculate XP properly
+        -- Only counted the first XP chunk
+        if not data.version then
+            data.version = 1
+            data.xp = 0
+        end
+    end
+
+    for _, kinds in pairs(self.db.profile.announcements) do
+        for _, data in pairs(kinds) do
+            for msg, level in pairs(data) do if level < addon.player.level - 3 then data[msg] = nil end end
+        end
+    end
+end
+
+function addon.comms:PLAYER_ENTERING_WORLD(_, isInitialLogin, isReloadingUi)
+    if not (isInitialLogin or isReloadingUi) then return end
+
+    self:AnnounceSelf("ANNOUNCE")
+
+    addon.comms.grouping:UpdateParty()
+    self:AdvertiseCurrentStepOnce()
+end
+
+function addon.comms:GROUP_FORMED()
+    C_Timer.After(5 + mrand(5), function()
+        self:AnnounceSelf("ANNOUNCE")
+
+        addon.comms.grouping:UpdateParty()
+        self:AdvertiseCurrentStepOnce()
+    end)
+end
+
+function addon.comms:GROUP_LEFT()
+    self.state.rxpGroupDetected = false
+
+    addon.comms.grouping:UpdateParty()
+    self:QueueActiveStepFrameCleanup()
+end
+
+function addon.comms:GROUP_ROSTER_UPDATE()
+    addon.comms.grouping:UpdateParty()
+    self:QueueActiveStepFrameCleanup()
+
+    C_Timer.After(5 + mrand(5), function() self:AdvertiseCurrentStepOnce() end)
+end
+
+function addon.comms:QueueActiveStepFrameCleanup()
+    self.activeStepFrameCleanupPending = true
+
+    if not InCombatLockdown() then self:ProcessActiveStepFrameCleanup() end
+end
+
+function addon.comms:ProcessActiveStepFrameCleanup()
+    if not self.activeStepFrameCleanupPending or InCombatLockdown() then return end
+
+    self.activeStepFrameCleanupPending = nil
+    addon.v2:HideUnusedActiveStepFrames()
+end
+
+function addon.comms:PLAYER_REGEN_ENABLED() self:ProcessActiveStepFrameCleanup() end
+
+function addon.comms:AdvertiseCurrentStepOnce()
+    if not (addon.settings.profile.enableBetaFeatures and addon.RXPFrame and addon.RXPFrame.activeSteps) then return end
+
+    addon.comms.grouping:BroadcastCurrentStep(addon.v2:EncodePlayerActiveSteps(addon.RXPFrame.activeSteps))
+end
+
+function addon.comms:PLAYER_LEVEL_UP(_, level)
+    if not addon.settings.profile.enableTracker then
+        announceLevelUp(self.BuildNotification(L("I just leveled up to %d"), level))
+
+        return
+    end
+
+    local msg, s
+    local levelData = addon.tracker.reportData[level - 1]
+
+    if levelData and levelData.timestamp and levelData.timestamp.started and levelData.timestamp.finished then
+        s = levelData.timestamp.finished - levelData.timestamp.started
+
+        if not s or s < 0 then return end
+
+        local prettyTime = addon.comms:PrettyPrintTime(s)
+
+        if not prettyTime then return end
+
+        msg = self.BuildNotification(L("I just leveled from %d to %d in %s"), level - 1, level, prettyTime)
+        announceLevelUp(msg)
+    else
+        -- Leave enough time for TIME_PLAYED to return, ish
+        C_Timer.After(5, function()
+            levelData = addon.tracker.reportData[level - 1]
+
+            if levelData and levelData.timestamp and levelData.timestamp.started and levelData.timestamp.finished then
+
+                s = levelData.timestamp.finished - levelData.timestamp.started
+
+                if s < 0 then return end
+
+                msg = self.BuildNotification(L("I just leveled from %d to %d in %s"), level - 1, level,
+                                             addon.comms:PrettyPrintTime(s))
+                announceLevelUp(msg)
+            elseif addon.settings.profile.debug then
+                self.PrettyDebug("Invalid .started or .finished %d", level)
+            end
+        end)
+    end
+end
+
+local questXPPrefix = _G.COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED:sub(0, 5)
+function addon.comms:CHAT_MSG_COMBAT_XP_GAIN(_, text, ...)
+    if questXPPrefix == text:sub(0, #questXPPrefix) then return end
+
+    local xpGained = tonumber(smatch(text, "%d+"))
+
+    if not xpGained or xpGained <= 0 then return end
+
+    self:TallyGroup(xpGained)
+end
+
+function addon.comms:QUEST_TURNED_IN(_, _, xpReward)
+    xpReward = tonumber(xpReward)
+
+    if not xpReward or xpReward <= 0 then return end
+
+    self:TallyGroup(xpReward)
+end
+
+function addon.comms:TallyGroup(xp)
+    if GetNumGroupMembers() < 1 then return end
+    if not xp then return end
+
+    local diff = 0
+    local now = GetTime()
+    if self.state.lastXPGain then diff = now - self.state.lastXPGain end
+
+    self.state.lastXPGain = now
+
+    local name
+    for i = 1, GetNumGroupMembers() - 1 do
+        name = UnitName("party" .. i)
+
+        if not name then break end
+
+        if self.players[name] then
+            self.players[name].xp = xp + (self.players[name].xp or 0)
+            -- Only calculate < 5 minutes between XP gains
+            if diff < 300 then self.players[name].timePlayed = self.players[name].timePlayed + diff end
+        else
+            self.players[name] = {xp = xp, timePlayed = 0, class = UnitClassBase("party" .. i)}
+        end
+
+    end
+
+end
+
+function addon.comms:AnnounceSelf(command)
+    local data = {
+        command = command,
+        player = {
+            name = addon.player.name,
+            class = addon.player.class,
+            level = addon.player.level,
+            xpPercentage = floor(100 * UnitXP("player") / UnitXPMax("player"))
+        },
+        addon = {release = addon.release}
+    }
+
+    if addon.currentGuide then data.guide = {name = addon.currentGuide.name, version = addon.currentGuide.version} end
+
+    self:Broadcast(data)
+end
+
+function addon.comms:OnCommReceived(prefix, data, _, sender)
+    if prefix ~= self._commPrefix or sender == addon.player.name then return end
+
+    if UnitInBattleground("player") ~= nil or GetNumGroupMembers() <= 1 then return end
+
+    local status, obj = self:Deserialize(data)
+
+    if not status or type(obj) ~= "table" or type(obj.command) ~= "string" then return end
+
+    self.state.rxpGroupDetected = true
+
+    if obj.command == 'ANNOUNCE' then
+        self:HandleAnnounce(obj)
+        self:AnnounceSelf("REPLY")
+    elseif obj.command == 'REPLY' then
+        self:HandleAnnounce(obj)
+        -- Don't respond on REPLY
+    elseif obj.command == 'STEP' and type(obj.encodedPayload) == "string" then
+        addon.v2.events:Trigger("UpdateActiveSteps", obj.encodedPayload, sender)
+    end
+
+end
+
+function addon.comms:IsNewRelease(theirRelease, name)
+    if type(theirRelease) ~= "string" or type(addon.release) ~= "string" then
+        return false
+    end
+
+    -- Treat Development announcements as equal to current
+    if theirRelease == 'Development' then
+        return false
+    elseif addon.release == 'Development' then
+        self.PrettyDebug("%s:theirRelease = %s", name, theirRelease)
+        return false
+    end
+
+    local myMajor, myMinor, myPatch, mySub = smatch(addon.release, "v?(%d+)%.(%d+)%.(%d+)(%a?)")
+    local theirMajor, theirMinor, theirPatch, theirSub = smatch(theirRelease, "v?(%d+)%.(%d+)%.(%d+)(%a?)")
+
+    myMajor, myMinor, myPatch = tonumber(myMajor), tonumber(myMinor), tonumber(myPatch)
+    theirMajor, theirMinor, theirPatch = tonumber(theirMajor), tonumber(theirMinor), tonumber(theirPatch)
+
+    if not (myMajor and myMinor and myPatch and theirMajor and theirMinor and theirPatch) then
+        return false
+    end
+
+    if myMajor ~= theirMajor then return myMajor < theirMajor end
+    if myMinor ~= theirMinor then return myMinor < theirMinor end
+    if myPatch ~= theirPatch then return myPatch < theirPatch end
+
+    mySub = mySub and mySub ~= "" and sbyte(mySub) or 0
+    theirSub = theirSub and theirSub ~= "" and sbyte(theirSub) or 0
+    return mySub < theirSub
+end
+
+function addon.comms:HandleAnnounce(data)
+    if not data.player or not data.player.name then return end
+    if not self.players[data.player.name] then self.players[data.player.name] = {timePlayed = 0} end
+
+    self.players[data.player.name].class = data.player.class
+    self.players[data.player.name].level = data.player.level
+    self.players[data.player.name].xpPercentage = data.player.xpPercentage
+    self.players[data.player.name].isRxp = true
+    self.players[data.player.name].lastSeen = GetTime()
+
+    addon.comms.grouping:UpdateParty()
+    self:AdvertiseCurrentStepOnce()
+
+    if not addon.settings.profile.checkVersions then return end
+
+    if not self.state.updateFound.addon and data.addon and self:IsNewRelease(data.addon.release, data.player.name) then
+
+        self.state.updateFound.addon = true
+
+        self.PrettyPrint(L("There's a new addon version (%s) available"), data.addon.release)
+    end
+
+    if not self.state.updateFound.guide and addon.currentGuide and data.guide and addon.currentGuide.name ==
+        data.guide.name and addon.currentGuide.version and data.guide.version and addon.currentGuide.version <
+        data.guide.version then
+
+        self.state.updateFound.guide = true
+
+        self.PrettyPrint(L("There's a new version (%s) available for %s"), data.guide.version, data.guide.name)
+    end
+end
+
+function addon.comms:Broadcast(data)
+    if UnitInBattleground("player") ~= nil or GetNumGroupMembers() <= 1 then return end
+
+    local sz = self:Serialize(data)
+    self:SendCommMessage(self._commPrefix, sz, "PARTY")
+end
+
+function addon.comms:AnnounceStepEvent(event, data)
+    -- Only send branded messages if in a JJLB party
+    if not self.state.rxpGroupDetected and not addon.settings.profile.alwaysSendBranded then return end
+
+    if addon.IsInInstance() then return end
+
+    -- Probably step replay, shush
+    -- currentStep == 1 is probably spam from rapid replay
+    if addon.GetGuideProgress() == 1 or GetTime() - addon.lastStepUpdate < 1 then return end
+
+    if not self.db.profile.announcements[data.guideName] then
+        self.db.profile.announcements[data.guideName] = {complete = {}, collect = {}}
+    end
+
+    local guideAnnouncements = self.db.profile.announcements[data.guideName]
+    local msg
+
+    if event == '.complete' then
+        -- Don't handle announcements if Questie loaded
+        if _G.Questie and not addon.settings.profile.ignoreQuestieConflicts then return end
+
+        -- "Completed %s"
+        msg = self.BuildNotification(_G.ACHIEVEMENT_META_COMPLETED_DATE, data.completionText)
+
+        -- Replay of guide, don't spam
+        if guideAnnouncements.complete[msg] then return end
+
+        if addon.settings.profile.enableCompleteStepAnnouncements and GetNumGroupMembers() > 0 then
+            SendChatMessage(msg, "PARTY", nil)
+        elseif addon.settings.profile.debug then
+            self.PrettyDebug(msg)
+        end
+
+        guideAnnouncements.complete[msg] = addon.player.level
+
+    elseif event == '.collect' then
+        -- Don't handle announcements if Questie loaded
+        if _G.Questie and not addon.settings.profile.ignoreQuestieConflicts then return end
+
+        msg = self.BuildNotification(L("%s %s"), _G.COLLECTED, data.completionText)
+
+        -- Replay of guide, don't spam
+        if guideAnnouncements.collect[msg] then return end
+
+        if addon.settings.profile.enableCollectStepAnnouncements and GetNumGroupMembers() > 0 then
+            SendChatMessage(msg, "PARTY", nil)
+        elseif addon.settings.profile.debug then
+            self.PrettyDebug(msg)
+        end
+
+        guideAnnouncements.collect[msg] = addon.player.level
+
+    elseif event == '.fly' then
+        if not data.duration or data.duration <= 0 then return end
+
+        -- Questie doesn't announce flight-time, so okay to send this out
+        msg = self.BuildNotification(L("Flying to %s ETA %s"), JJLBCData.flightPaths[data.destination] or '',
+                                     addon.comms:PrettyPrintTime(data.duration))
+
+        if addon.settings.profile.enableFlyStepAnnouncements and GetNumGroupMembers() > 0 then
+            SendChatMessage(msg, "PARTY", nil)
+        elseif addon.settings.profile.debug then
+            self.PrettyDebug(msg)
+        end
+    else
+        error("Unhandled step event announce: (" .. event .. ")")
+    end
+
 end
 
 function addon.comms.BuildNotification(msg, ...) return fmt("{rt3} %s: %s", addon.title, fmt(msg, ...)) end
@@ -40,6 +420,12 @@ function addon.comms.PrettyPrint(msg, ...)
     if not msg then return end
 
     print(fmt("%s: %s", addon.title, fmt(msg, ...)))
+end
+
+function addon.comms.PrettyAnnounce(channel, msg, ...)
+    if not msg then return end
+
+    SendChatMessage(fmt("%s: %s", addon.title, fmt(msg, ...)), channel, nil)
 end
 
 addon.comms.debugThrottle = {}
@@ -350,7 +736,6 @@ function addon.comms:PopupNotification(lookup, prompt)
 end
 
 addon.comms.grouping = {}
-
 function addon.comms.grouping:ShareQuest(questId)
     if not addon.settings.profile.shareQuests then return end
 
@@ -370,10 +755,93 @@ function addon.comms.grouping:ShareQuest(questId)
     return _G.QuestLogPushQuest(questLogIndex)
 end
 
-function addon.comms.grouping:CanBroadcastCurrentStep()
-    return false
+function addon.comms.grouping:UpdateParty()
+    addon.comms.state.group = {
+        leader = nil,
+        members = {[addon.player.name] = {partyId = "player", isRxp = true}},
+        hasRXP = false
+    }
+
+    local name, partyId, isRXP
+
+    -- Load all party data first for hasRXP before setting markerIndex
+    for i = 1, GetNumGroupMembers() - 1 do
+        partyId = "party" .. i
+        name = UnitName(partyId)
+
+        if not name then break end
+
+        if UnitIsGroupLeader(partyId) then addon.comms.state.group.leader = name end
+
+        isRXP = addon.comms.players[name] and addon.comms.players[name].isRxp
+        if isRXP then addon.comms.state.group.hasRXP = true end
+
+        addon.comms.state.group.members[name] = {partyId = partyId, isRxp = isRXP}
+    end
+
+    if not addon.comms.state.group.hasRXP then return end
+
+    local markerIndex = 1
+
+    -- Player+party1+party2+party3+party4 is alphabetical ordering including player
+    local partyNames = {}
+
+    for playerName, _ in pairs(addon.comms.state.group.members) do tinsert(partyNames, playerName) end
+
+    -- Alphabetically sort player names
+    table.sort(partyNames)
+
+    local data
+    for _, playerName in ipairs(partyNames) do
+        data = addon.comms.state.group.members[playerName]
+
+        if data.isRxp then
+            data.markerIndex = markerIndex
+            markerIndex = markerIndex + 1
+        end
+    end
 end
 
-function addon.comms.grouping:BroadcastCurrentStep()
-    return false
+local ACTIVE_STEP_BROADCAST_INTERVAL = 0.2
+
+function addon.comms.grouping:CanBroadcastCurrentStep()
+    return addon.settings.profile.enableBetaFeatures and addon.settings.profile.shareActiveSteps and
+               UnitInBattleground("player") == nil and GetNumGroupMembers() > 1
+end
+
+function addon.comms.grouping:SendCurrentStep(encodedPayload)
+    local data = {command = "STEP", encodedPayload = encodedPayload}
+
+    local serialized = addon.comms:Serialize(data)
+    addon.comms:SendCommMessage(addon.comms._commPrefix, serialized, "PARTY", nil, "ALERT")
+
+    self.activeStepBroadcastLast = GetTime()
+
+    return true
+end
+
+function addon.comms.grouping:BroadcastCurrentStep(encodedPayload)
+    if not self:CanBroadcastCurrentStep() then return end
+
+    local now = GetTime()
+    local delay = ACTIVE_STEP_BROADCAST_INTERVAL - (now - (self.activeStepBroadcastLast or 0))
+
+    if delay <= 0 and not self.activeStepBroadcastQueued then return self:SendCurrentStep(encodedPayload) end
+
+    self.activeStepBroadcastPayload = encodedPayload
+
+    if self.activeStepBroadcastQueued then return true end
+
+    self.activeStepBroadcastQueued = true
+
+    C_Timer.After(delay, function()
+        local payload = self.activeStepBroadcastPayload
+
+        self.activeStepBroadcastQueued = false
+        self.activeStepBroadcastPayload = nil
+
+        if payload then self:BroadcastCurrentStep(payload) end
+    end)
+
+    return true
 end

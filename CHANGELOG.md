@@ -6,7 +6,8 @@
 - Added full 1–60 WoW Forever Alliance (35 chapters) and Horde (30 chapters) leveling guides and 32 Dungeon guides (16 Alliance, 16 Horde) adapted from OpenXP / PoleStar.
 - Added separate Rogue class quest guide chain: *The Horn of Xelthos (20–25)* → *The Eye of Bhossca (25–35, Ruby-Adorned Blade)*.
 - Added **Smart Start** (`/jjlb smartstart` and Settings button) to auto-select the best 1–60 chapter and step for mid-level characters.
+- Added four quick-action footer buttons to the main guide window (both V1 and V2): **Smart Sync** (auto-pick and start a new guide), **Pause / Resume Guide** (pauses step tracking, waypoint arrow, and automation), **Cancel Guide** (unloads the current guide), and **Hide Window** (hides the window; restore via minimap button or `/jjlb show`).
 - Added native `.finish` whole-quest completion and optional `.accept` support.
 - Finished Camelot/Forever dungeon selection (group-aware `GetDungeons`/`SetAll`/`SetNone`, first-run `InitializeForeverSelection`, and `Clear Optional Dungeons` button) and unified `addon.isForever` checks.
-- Removed all non-Forever expansion files, foreign localizations, `NPCnames.lua` startup overhead, Discord links, and `AceComm-3.0` comms channels.
-- Isolated all SavedVariables (`JJLBData`, `JJLBDB`, `JJLBSettings`, `JJLBString`, `JJLBCData`, `JJLBCTrackingData`, `JJLBCSettings`) and global frame names, and added `/jjlb`, `/jimjim`, and `/jimjimlevelingbuddy` slash commands.
+- Removed all non-Forever expansion files, foreign localizations, `NPCnames.lua` startup overhead, and Discord links.
+- Isolated all SavedVariables (`JJLBData`, `JJLBDB`, `JJLBSettings`, `JJLBString`, `JJLBCData`, `JJLBCTrackingData`, `JJLBCComms`, `JJLBCSettings`), JJLB-only addon comms prefixes (`JJLBComms`, `JJLBLTComms`), and global frame names, and added `/jjlb`, `/jimjim`, and `/jimjimlevelingbuddy` slash commands.

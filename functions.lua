@@ -2721,7 +2721,7 @@ function addon.functions.home(self, ...)
         return element
     end
 
-    if not addon.settings.profile.enableBindAutomation or IsShiftKeyDown() then return end
+    if not addon.settings.profile.enableBindAutomation or IsShiftKeyDown() or addon.isPaused then return end
 
     local element = self.element
     if not element.step.active or element.completed or element.skip then
@@ -2905,7 +2905,7 @@ function addon.functions.fly(self, ...)
         return element
     end
 
-    if not addon.settings.profile.enableFPAutomation or IsShiftKeyDown() then return end
+    if not addon.settings.profile.enableFPAutomation or IsShiftKeyDown() or addon.isPaused then return end
 
     local element = self.element
     if not element.step.active then return end
@@ -5741,7 +5741,7 @@ function addon.functions.skipgossip(self, text, ...)
     end
 
     local element = self.element
-    if not addon.settings.profile.enableGossipAutomation or IsShiftKeyDown() or not element.step.active then
+    if not addon.settings.profile.enableGossipAutomation or IsShiftKeyDown() or addon.isPaused or not element.step.active then
         return
     end
     local currentMap = C_Map.GetBestMapForUnit("player")
@@ -5898,7 +5898,7 @@ function addon.functions.skipgossipid(self, text, ...)
 
     local element = self.element
     if not element or not element.step.active or not next(element.args) or
-        addon.isHidden or
+        addon.isHidden or addon.isPaused or
         not addon.settings.profile.enableGossipAutomation or IsShiftKeyDown() then
             return
     end
@@ -5974,7 +5974,7 @@ function addon.functions.gossipoption(self, ...)
     local element = self.element
 
     if not element or not element.step.active or not element.gossipId or
-        element.completed or addon.isHidden then
+        element.completed or addon.isHidden or addon.isPaused then
              return
     end
     local event, arg1 = ...

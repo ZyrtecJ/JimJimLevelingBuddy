@@ -181,12 +181,17 @@ function SmartStart:Run(groupName)
         return false
     end
 
+    -- Unpause if currently paused before starting a new guide
+    if addon.isPaused and addon.SetGuidePaused then
+        addon:SetGuidePaused(false, true)
+    end
+
     -- Load the guide so its steps and quest IDs are fully parsed
-    addon:LoadGuide(guide, true)
+    addon:LoadGuide(guide)
 
     local loaded = addon.currentGuide
     local targetStep = self:FindBestStep(loaded)
-    if targetStep and targetStep > 1 and addon.SetStep then
+    if targetStep and addon.SetStep and targetStep ~= addon.GetGuideProgress() then
         addon.SetStep(targetStep)
     end
 

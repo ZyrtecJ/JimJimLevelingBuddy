@@ -608,7 +608,7 @@ local function ProcessSpells(names, rank)
 end
 
 local function OnTrainer()
-    if not addon.settings.profile.enableTrainerAutomation then return end
+    if not addon.settings.profile.enableTrainerAutomation or addon.isPaused then return end
 
     local i = GetNumTrainerServices()
 
@@ -1050,7 +1050,7 @@ end
 local turnInTimer = 0
 function addon:QuestAutomation(event, arg1, arg2, arg3)
     local disabled
-    if not addon.settings.profile.enableQuestAutomation or IsControlKeyDown() or addon.isHidden then
+    if not addon.settings.profile.enableQuestAutomation or IsControlKeyDown() or addon.isHidden or addon.isPaused then
         disabled = true
     end
 
@@ -2322,10 +2322,10 @@ function addon.tickers:SetupTickerLoops()
 end
 
 function addon.tickers:ShouldContinue(ticker)
-    if addon.isHidden then
+    if addon.isHidden or addon.isPaused then
         updateError = false
         --print('hidden')
-        return false, 'hidden'
+        return false, addon.isPaused and 'paused' or 'hidden'
     end
 
     if errorCount >= 10 then

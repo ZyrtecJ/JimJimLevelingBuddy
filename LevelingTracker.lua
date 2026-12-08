@@ -13,12 +13,14 @@ local L = addon.locale.Get
 local EasyMenu = function(...) addon:ShowMenu(...) end
 local UnitName = addon.GetUnitName
 
-addon.tracker = addon:NewModule("LevelingTracker", "AceEvent-3.0", "AceSerializer-3.0")
+addon.tracker = addon:NewModule("LevelingTracker", "AceEvent-3.0", "AceComm-3.0", "AceSerializer-3.0")
 
 addon.tracker.playerLevel = UnitLevel("player")
-addon.tracker.state = {otherReports = {}}
+addon.tracker.state = {otherReports = {}, inspectionRequests = {}}
 addon.tracker.reportData = {}
 addon.tracker.ui = {}
+-- JJLB-only tracker comms prefix (isolated from RestedXP)
+addon.tracker._commPrefix = "JJLBLTComms"
 addon.tracker.fonts = {["splits"] = "Fonts\\ARIALN.ttf"}
 
 local playerName = addon.player.name
@@ -95,6 +97,8 @@ function addon.tracker:SetupTracker()
         self:RegisterEvent("PLAYER_DEAD")
     end
 
+    self:SetupInspections()
+
     self:GenerateDBLevel(self.playerLevel)
     self:UpgradeDB()
 
@@ -103,6 +107,28 @@ function addon.tracker:SetupTracker()
     self:CreateGui(_G.CharacterFrame, playerName)
 
     if addon.settings.profile.enablelevelSplits then self:CreateLevelSplits() end
+end
+
+function addon.tracker:SetupInspections()
+    if addon.settings.profile.enableLevelingReportInspections and addon.settings.profile.enableBetaFeatures then
+
+        addon.settings.enabledBetaFeatures[L("Enable Leveling Report Inspections")] = L(
+                                                                                          "Send or receive inspection requests for other Leveling Reports")
+        self:RegisterEvent("INSPECT_READY")
+        self:RegisterComm(self._commPrefix)
+
+        local UnitGUID, UnitIsEnemy = UnitGUID, UnitIsEnemy
+        hooksecurefunc("NotifyInspect", function(unit)
+            if not addon.settings.profile.enableLevelingReportInspections then return end
+
+            -- Gearscore addons inspect on mouseover/nameplate/etc, JJLB only inspects via target
+            if unit ~= "target" or UnitIsEnemy("player", unit) then return end
+
+            addon.tracker.state.inspectionRequests[UnitGUID(unit)] = true
+        end)
+    else
+        self:UnregisterEvent("INSPECT_READY")
+    end
 end
 
 function addon.tracker:UpgradeDB()
@@ -1374,4 +1400,69 @@ function addon.tracker.ImportSplits(encodedText)
     addon.db.profile.reports.splits[deserialized.reportKey] = deserialized
 
     return true
+end
+
+function addon.tracker:OnCommReceived(prefix, data, distribution, sender)
+    if prefix ~= self._commPrefix or distribution ~= 'WHISPER' then return end
+    local d = addon.settings.profile.debug
+
+    if UnitInBattleground("player") ~= nil then return end
+
+    local status, obj = self:Deserialize(data)
+
+    addon.comms.PrettyDebug("Deserialize:status %s", tostring(status))
+    if not status or not obj.command then return end
+
+    if obj.command == 'LEVEL_REPORT_REQ' then
+        local secondsSinceLogin = difftime(time(), addon.tracker.state.login.time)
+
+        local sz = self:Serialize({
+            command = 'LEVEL_REPORT_RESP',
+            playerName = playerName,
+            reportData = self:CompileData(),
+            compileTime = GetServerTime(),
+            playerLevel = addon.tracker.playerLevel,
+            timePlayedThisLevel = secondsSinceLogin + addon.tracker.state.login.timePlayedThisLevel
+        })
+
+        addon.comms.PrettyDebug("Responding to LEVEL_REPORT_REQ, from %s", sender)
+        self:SendCommMessage(self._commPrefix, sz, "WHISPER", sender)
+    elseif obj.command == 'LEVEL_REPORT_RESP' then
+        if sender ~= obj.playerName then
+            if d then
+                addon.comms.PrettyDebug("Invalid LEVEL_REPORT_RESP, %s != %s", sender, obj.playerName)
+                return
+            end
+        end
+        addon.comms.PrettyDebug("Caching LEVEL_REPORT_RESP, from %s at %s", sender, obj.compileTime)
+
+        self.state.otherReports[sender] = obj
+        self:CreateGui(_G.InspectFrame, sender)
+        self:UpdateReport(obj.playerLevel, sender, _G.InspectFrame)
+        self:ShowReport(_G.InspectFrame)
+    else
+        addon.comms.PrettyDebug("Unknown command (%s)", obj.command)
+    end
+end
+
+function addon.tracker:INSPECT_READY(_, inspecteeGUID)
+    if not addon.settings.profile.enableLevelingReportInspections then return end
+
+    if UnitInBattleground("player") ~= nil or not self.state.inspectionRequests[inspecteeGUID] then return end
+
+    local inspectedName = select(6, GetPlayerInfoByGUID(inspecteeGUID))
+    if self.state.otherReports[inspectedName] and self.state.otherReports[inspectedName].compileTime and GetServerTime() -
+        self.state.otherReports[inspectedName].compileTime < 30 then
+
+        addon.comms.PrettyDebug("Displaying cached data for %s from %.2f seconds ago", inspectedName,
+                                GetServerTime() - self.state.otherReports[inspectedName].compileTime)
+
+        self:CreateGui(_G.InspectFrame, inspectedName)
+        self:UpdateReport(UnitLevel(inspectedName), inspectedName, _G.InspectFrame)
+        self:ShowReport(_G.InspectFrame)
+        return
+    end
+
+    local sz = self:Serialize({command = "LEVEL_REPORT_REQ"})
+    self:SendCommMessage(self._commPrefix, sz, "WHISPER", inspectedName)
 end

@@ -160,11 +160,7 @@ function addon.SetupGuideWindow()
     GuideName.text:SetTextColor(unpack(addon.activeTheme.textColor))
 
     Footer.text:SetFont(addon.font, 9, "")
-    if not addon.player.beta then
-        Footer.text:SetText(fmt("%s %s", addon.title, addon.release))
-    else
-        Footer.text:SetText(fmt("JimJimLevelingBuddy Beta %s %d/%d", addon.release, addon.minGuideVersion ,addon.maxGuideVersion))
-    end
+    addon:UpdateFooterText()
     Footer.text:SetTextColor(unpack(addon.activeTheme.textColor))
 
     GuideName.bg:SetTexture(addon.GetV1Texture("rxp-banner"))
@@ -179,6 +175,7 @@ function addon.SetupGuideWindow()
     Footer.cog:SetNormalTexture(addon.GetV1Texture("rxp_cog-32"))
 
     RXPFrame.UpdateScrollBar()
+    addon:UpdateMainFrameControls()
 
     addon.v2:GetActiveStepsFrame(addon.player.name)
 end
@@ -247,7 +244,7 @@ function addon.ActiveStepElementPostClick(button)
 end
 
 function addon.ActiveStepElementEventHandler(frame, event, ...)
-    if addon.isHidden then return end
+    if addon.isHidden or addon.isPaused then return end
     if addon.IsGamePadEnabled() then
         if event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
             addon.comms.PrettyDebug("Gamepad event override, %s", event)
@@ -1479,6 +1476,355 @@ Footer.cog:SetScript("OnClick", function(self) RXPFrame.DropDownMenu() end)
 -- Footer.cog:HookScript("OnEnter", function(self) buttonToggle = GetTime() end)
 -- Footer.cog:HookScript("OnLeave", function(self) self:Hide() end)
 
+function addon:HasActiveGuide()
+    return addon.currentGuide ~= nil and not addon.currentGuide.empty
+end
+
+function addon:UpdateFooterText()
+    local release = addon.release or ""
+    local suffix = addon.isPaused and (" |cffffcc00(" .. L("Paused") .. ")|r") or ""
+    local text
+    if addon.player and addon.player.beta then
+        text = fmt("JJLB Beta %s%s", release, suffix)
+    else
+        text = fmt("JJLB %s%s", release, suffix)
+    end
+    if Footer and Footer.text then
+        Footer.text:SetText(text)
+    end
+    local guideWindow = addon.v2 and addon.v2.state and addon.v2.state.guideWindow
+    if guideWindow and guideWindow.footerText then
+        guideWindow.footerText:SetText(text)
+    end
+end
+
+function addon.CreateMainFrameControlButtons(parent, rightAnchor, offsetX, offsetY, frameLevel)
+    local controls = { buttons = {} }
+    local btnSize = 16
+    local spacing = 2
+    local baseLevel = frameLevel or (parent:GetFrameLevel() + 2)
+
+    local function ShowControlTooltip(btn)
+        if btn:IsForbidden() or _G.GameTooltip:IsForbidden() then return end
+        local title, desc = btn.GetTooltipText and btn:GetTooltipText()
+        if not title then return end
+        _G.GameTooltip:SetOwner(btn, "ANCHOR_TOP", 0, 4)
+        _G.GameTooltip:ClearLines()
+        _G.GameTooltip:AddLine(title, 1, 0.82, 0)
+        if desc then
+            _G.GameTooltip:AddLine(desc, 1, 1, 1, true)
+        end
+        _G.GameTooltip:Show()
+    end
+
+    local function HideControlTooltip(btn)
+        if btn:IsForbidden() or _G.GameTooltip:IsForbidden() then return end
+        if _G.GameTooltip:GetOwner() == btn then
+            _G.GameTooltip:Hide()
+        end
+    end
+
+    local function MakeButton(anchorTo, anchorPoint, relPoint, xOff, yOff)
+        local btn = CreateFrame("Button", nil, parent)
+        btn:SetSize(btnSize, btnSize)
+        btn:SetFrameLevel(baseLevel)
+        btn:SetPoint(anchorPoint, anchorTo, relPoint, xOff, yOff)
+        btn:RegisterForClicks("LeftButtonUp")
+
+        local bg = btn:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetTexture("Interface/BUTTONS/WHITE8X8")
+        bg:SetVertexColor(0, 0, 0, 0.35)
+        btn.bg = bg
+
+        local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture("Interface/BUTTONS/WHITE8X8")
+        hl:SetVertexColor(1, 1, 1, 0.22)
+        btn.hl = hl
+
+        btn:SetScript("OnEnter", ShowControlTooltip)
+        btn:SetScript("OnLeave", HideControlTooltip)
+        table.insert(controls.buttons, btn)
+        return btn
+    end
+
+    -- 1. Hide Window button (rightmost, left of resize grabber)
+    local hideBtn = MakeButton(rightAnchor, "RIGHT", "RIGHT", offsetX or -19, offsetY or 1)
+    hideBtn.bar = hideBtn:CreateTexture(nil, "ARTWORK")
+    hideBtn.bar:SetTexture("Interface/BUTTONS/WHITE8X8")
+    hideBtn.bar:SetSize(10, 2)
+    hideBtn.bar:SetPoint("CENTER", hideBtn, "CENTER", 0, -2)
+    hideBtn.bar:SetVertexColor(0.85, 0.85, 0.9, 1)
+    hideBtn.GetTooltipText = function()
+        return L("Hide Window"), L("Hide the main window. Click the minimap button or type /jjlb show to restore it.")
+    end
+    hideBtn:SetScript("OnClick", function(self)
+        HideControlTooltip(self)
+        addon:HideMainWindow()
+    end)
+
+    -- 2. Cancel Current Guide button
+    local cancelBtn = MakeButton(hideBtn, "RIGHT", "LEFT", -spacing, 0)
+    cancelBtn.icon = cancelBtn:CreateTexture(nil, "ARTWORK")
+    cancelBtn.icon:SetTexture("Interface/Buttons/UI-GroupLoot-Pass-Up")
+    cancelBtn.icon:SetSize(12, 12)
+    cancelBtn.icon:SetPoint("CENTER", cancelBtn, "CENTER", 0, 0)
+    cancelBtn.icon:SetVertexColor(1, 0.45, 0.45, 1)
+    cancelBtn.GetTooltipText = function()
+        if addon:HasActiveGuide() then
+            return L("Cancel Guide"), L("Unload the current guide.")
+        end
+        return L("Cancel Guide"), L("No guide is currently active.")
+    end
+    cancelBtn:SetScript("OnClick", function(self)
+        addon:CancelGuide()
+        if not _G.GameTooltip:IsForbidden() and _G.GameTooltip:GetOwner() == self then
+            ShowControlTooltip(self)
+        end
+    end)
+
+    -- 3. Pause / Resume Current Guide button
+    local pauseBtn = MakeButton(cancelBtn, "RIGHT", "LEFT", -spacing, 0)
+    pauseBtn.barLeft = pauseBtn:CreateTexture(nil, "ARTWORK")
+    pauseBtn.barLeft:SetTexture("Interface/BUTTONS/WHITE8X8")
+    pauseBtn.barLeft:SetSize(2.5, 9)
+    pauseBtn.barLeft:SetPoint("CENTER", pauseBtn, "CENTER", -2.5, 0)
+    pauseBtn.barLeft:SetVertexColor(1, 0.85, 0.35, 1)
+
+    pauseBtn.barRight = pauseBtn:CreateTexture(nil, "ARTWORK")
+    pauseBtn.barRight:SetTexture("Interface/BUTTONS/WHITE8X8")
+    pauseBtn.barRight:SetSize(2.5, 9)
+    pauseBtn.barRight:SetPoint("CENTER", pauseBtn, "CENTER", 2.5, 0)
+    pauseBtn.barRight:SetVertexColor(1, 0.85, 0.35, 1)
+
+    pauseBtn.playIcon = pauseBtn:CreateTexture(nil, "ARTWORK")
+    pauseBtn.playIcon:SetTexture("Interface/AddOns/" .. addonName .. "/Textures/v2/rxp-skip-step-hover")
+    pauseBtn.playIcon:SetSize(11, 11)
+    pauseBtn.playIcon:SetPoint("CENTER", pauseBtn, "CENTER", 1, 0)
+    pauseBtn.playIcon:SetVertexColor(0.35, 0.95, 0.45, 1)
+    pauseBtn.playIcon:Hide()
+
+    pauseBtn.GetTooltipText = function()
+        if not addon:HasActiveGuide() then
+            return L("Pause Guide"), L("No guide is currently active.")
+        elseif addon.isPaused then
+            return L("Resume Guide"), L("Guide is paused. Click to resume step tracking, arrow, and automation.")
+        end
+        return L("Pause Guide"), L("Pause step tracking, waypoint arrow, and quest automation.")
+    end
+    pauseBtn:SetScript("OnClick", function(self)
+        addon:ToggleGuidePause()
+        if not _G.GameTooltip:IsForbidden() and _G.GameTooltip:GetOwner() == self then
+            ShowControlTooltip(self)
+        end
+    end)
+
+    -- 4. Smart Sync (Smart Start) button
+    local smartBtn = MakeButton(pauseBtn, "RIGHT", "LEFT", -spacing, 0)
+    smartBtn.icon = smartBtn:CreateTexture(nil, "ARTWORK")
+    smartBtn.icon:SetTexture("Interface/AddOns/" .. addonName .. "/Textures/v2/rxp-icon-compass")
+    smartBtn.icon:SetSize(13, 13)
+    smartBtn.icon:SetPoint("CENTER", smartBtn, "CENTER", 0, 0)
+    smartBtn.icon:SetVertexColor(0.6, 0.9, 1, 1)
+    smartBtn.GetTooltipText = function()
+        return L("Smart Sync"), L("Auto-pick the best guide and step for your character to start a new guide.")
+    end
+    smartBtn:SetScript("OnClick", function() addon:RunSmartSync() end)
+
+    controls.hideButton = hideBtn
+    controls.cancelButton = cancelBtn
+    controls.pauseButton = pauseBtn
+    controls.smartSyncButton = smartBtn
+    controls.leftmost = smartBtn
+
+    function controls:UpdateState()
+        local hasGuide = addon:HasActiveGuide()
+        local isPaused = hasGuide and addon.isPaused
+
+        if isPaused then
+            pauseBtn.barLeft:Hide()
+            pauseBtn.barRight:Hide()
+            pauseBtn.playIcon:Show()
+            pauseBtn.bg:SetVertexColor(0.1, 0.45, 0.15, 0.65)
+        else
+            pauseBtn.barLeft:Show()
+            pauseBtn.barRight:Show()
+            pauseBtn.playIcon:Hide()
+            pauseBtn.bg:SetVertexColor(0, 0, 0, 0.35)
+        end
+
+        local guideBtnAlpha = hasGuide and 1 or 0.35
+        if self.hiddenByTimer then
+            pauseBtn:SetAlpha(0)
+            cancelBtn:SetAlpha(0)
+        else
+            pauseBtn:SetAlpha(guideBtnAlpha)
+            cancelBtn:SetAlpha(guideBtnAlpha)
+        end
+    end
+
+    function controls:SetVisibleAlpha(alpha)
+        local enabled = alpha > 0
+        self.hiddenByTimer = not enabled
+        for _, btn in ipairs(self.buttons) do
+            btn:EnableMouse(enabled)
+            if not enabled then
+                btn:SetAlpha(0)
+            else
+                btn:SetAlpha(1)
+            end
+        end
+        if enabled then
+            self:UpdateState()
+        end
+    end
+
+    controls:UpdateState()
+    return controls
+end
+
+function addon:UpdateMainFrameControls()
+    local isPaused = addon:HasActiveGuide() and addon.isPaused or false
+    local contentAlpha = isPaused and 0.55 or 1
+
+    if Footer and Footer.controls then
+        Footer.controls:UpdateState()
+    end
+    if CurrentStepFrame then
+        CurrentStepFrame:SetAlpha(contentAlpha)
+    end
+    if BottomFrame then
+        BottomFrame:SetAlpha(contentAlpha)
+    end
+
+    local guideWindow = addon.v2 and addon.v2.state and addon.v2.state.guideWindow
+    if guideWindow then
+        if guideWindow.footerControls then
+            guideWindow.footerControls:UpdateState()
+        end
+        if guideWindow.guideSteps and guideWindow.guideSteps.frame then
+            guideWindow.guideSteps.frame:SetAlpha(contentAlpha)
+        end
+    end
+
+    addon:UpdateFooterText()
+end
+
+function addon:SetGuidePaused(paused, silent)
+    if paused and not addon:HasActiveGuide() then
+        return false
+    end
+
+    addon.isPaused = paused and true or false
+    if JJLBCData then
+        JJLBCData.isPaused = addon.isPaused or nil
+    end
+
+    if addon.isPaused then
+        if addon.arrowFrame then
+            addon.arrowFrame:Hide()
+        end
+    else
+        addon.updateSteps = true
+        addon.updateBottomFrame = true
+        if addon.UpdateMap then
+            addon.UpdateMap(true)
+        end
+    end
+
+    addon:UpdateMainFrameControls()
+
+    if not silent and addon.comms and addon.comms.PrettyPrint then
+        if addon.isPaused then
+            addon.comms.PrettyPrint(L("Guide paused."))
+        else
+            addon.comms.PrettyPrint(L("Guide resumed."))
+        end
+    end
+    return true
+end
+
+function addon:ToggleGuidePause()
+    if not addon:HasActiveGuide() then
+        if addon.comms and addon.comms.PrettyPrint then
+            addon.comms.PrettyPrint(L("No active guide to pause."))
+        end
+        return false
+    end
+    return addon:SetGuidePaused(not addon.isPaused)
+end
+
+function addon:CancelGuide()
+    if not addon:HasActiveGuide() then
+        if addon.comms and addon.comms.PrettyPrint then
+            addon.comms.PrettyPrint(L("No active guide to cancel."))
+        end
+        return false
+    end
+
+    addon.isPaused = false
+    if JJLBCData then
+        JJLBCData.isPaused = nil
+    end
+    addon:LoadGuide(addon.emptyGuide)
+    addon.hideArrow = true
+    if addon.arrowFrame then
+        addon.arrowFrame:Hide()
+    end
+    if addon.UpdateMap then
+        addon.UpdateMap()
+    end
+    addon:UpdateMainFrameControls()
+    if addon.comms and addon.comms.PrettyPrint then
+        addon.comms.PrettyPrint(L("Current guide cancelled."))
+    end
+    return true
+end
+
+function addon:RunSmartSync()
+    if addon.isPaused then
+        addon:SetGuidePaused(false, true)
+    end
+    if addon.smartStart then
+        addon.smartStart:Run()
+    end
+    addon:UpdateMainFrameControls()
+end
+
+function addon:HideMainWindow()
+    if addon.settings and addon.settings.profile and addon.settings.profile.showEnabled ~= false then
+        addon.settings.ToggleActive()
+    else
+        RXPFrame:Hide()
+        local guideWindow = addon.v2 and addon.v2.state and addon.v2.state.guideWindow
+        if guideWindow and guideWindow.frame then
+            guideWindow.frame:Hide()
+        end
+    end
+    if addon.comms and addon.comms.PrettyPrint then
+        addon.comms.PrettyPrint(L("Window hidden. Click the minimap button or type /jjlb show to restore it."))
+    end
+end
+
+Footer.controls = addon.CreateMainFrameControlButtons(Footer, Footer, -19, 1, GuideName:GetFrameLevel() + 2)
+Footer.text:ClearAllPoints()
+Footer.text:SetPoint("LEFT", Footer.cog, "RIGHT", 4, 0)
+Footer.text:SetPoint("RIGHT", Footer.controls.leftmost, "LEFT", -4, 0)
+Footer.text:SetJustifyH("LEFT")
+Footer.text:SetJustifyV("MIDDLE")
+Footer.text:SetWordWrap(false)
+
+function RXPFrame.SetFooterAlpha(alpha)
+    Footer.icon:SetAlpha(alpha)
+    Footer.text:SetAlpha(alpha)
+    Footer.cog:SetAlpha(alpha)
+    Footer.cog:EnableMouse(alpha > 0)
+    if Footer.controls then
+        Footer.controls:SetVisibleAlpha(alpha)
+    end
+end
+
 function RXPFrame.DropDownMenu()
     RXPFrame.GenerateMenuTable()
     addon:ShowMenu(RXPFrame.menuList, MenuFrame, "cursor", 0, 0, "MENU")
@@ -1596,11 +1942,7 @@ addon.emptyGuide = {
 }
 
 function addon.BetaVersionCheck()
-    if GetCurrentRegion() < 20 then--PTR Region 72?
-        Footer.text:SetText(fmt("%s %s", addon.title, addon.release))
-    else
-        Footer.text:SetText(fmt("JimJimLevelingBuddy Beta %s %d/%d", addon.release, addon.minGuideVersion ,addon.maxGuideVersion))
-    end
+    addon:UpdateFooterText()
 end
 
 function addon.ProcessGuideTable(guide)
@@ -1873,8 +2215,15 @@ function addon:LoadGuide(guide, OnLoad)
     if not OnLoad then
         JJLBCData.stepSkip = {}
         JJLBCData.completedWaypoints = {}
+        addon.isPaused = false
+        JJLBCData.isPaused = nil
         --Detects XP rate again when switching guides, in case player equipped heirlooms in between guides
         addon.settings:DetectXPRate(true)
+    elseif guide.empty then
+        addon.isPaused = false
+        if JJLBCData then JJLBCData.isPaused = nil end
+    else
+        addon.isPaused = JJLBCData and JJLBCData.isPaused and true or false
     end
     -- local totalHeight = 0
     local nframes = 0
@@ -2131,6 +2480,10 @@ function addon:LoadGuide(guide, OnLoad)
     end
 
     addon.tickTimer = 0
+    if addon.isPaused and addon.arrowFrame then
+        addon.arrowFrame:Hide()
+    end
+    addon:UpdateMainFrameControls()
     addon:QueueMessage("RXP_GUIDE_LOADED",guide)
     addon.v2.events:Trigger("GuideStepsChanged")
 

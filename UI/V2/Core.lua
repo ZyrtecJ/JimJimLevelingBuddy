@@ -1108,7 +1108,7 @@ function addon.ui.v2:RegisterRXPV2GuideWindow()
 
             this.guideSteps.frame:ClearAllPoints()
             this.guideSteps.frame:SetPoint("TOPLEFT", this.guideStepsFrame, "TOPLEFT", 2, -2)
-            this.guideSteps.frame:SetPoint("BOTTOMRIGHT", this.guideStepsFrame, "BOTTOMRIGHT", -2, 16)
+            this.guideSteps.frame:SetPoint("BOTTOMRIGHT", this.guideStepsFrame, "BOTTOMRIGHT", -2, 20)
             this.guideSteps.scroll:SetContentTopPadding(4)
 
             this.footer:ClearAllPoints()
@@ -1377,7 +1377,7 @@ function addon.ui.v2:RegisterRXPV2GuideWindow()
         local footer = CreateFrame("Frame", nil, guideStepsFrame)
         footer:SetPoint("BOTTOMLEFT", guideStepsFrame, "BOTTOMLEFT", 0, 0)
         footer:SetPoint("BOTTOMRIGHT", guideStepsFrame, "BOTTOMRIGHT", 0, 0)
-        footer:SetHeight(16)
+        footer:SetHeight(20)
         footer:SetFrameLevel(guideStepsFrame:GetFrameLevel() + 1)
 
         local footerBackground = footer:CreateTexture(nil, "BACKGROUND")
@@ -1385,11 +1385,21 @@ function addon.ui.v2:RegisterRXPV2GuideWindow()
         footerBackground:SetColorTexture(unpack(theme.version == 1 and theme.backgroundColors.common or
                                                     theme.backgroundColors.scrollbar))
 
+        local footerControls = addon.CreateMainFrameControlButtons and
+                                   addon.CreateMainFrameControlButtons(footer, footer, -15, 0, footer:GetFrameLevel() + 2)
+
         local footerText = footer:CreateFontString(nil, "OVERLAY")
-        footerText:SetPoint("CENTER")
+        footerText:SetPoint("LEFT", footer, "LEFT", 6, 0)
+        if footerControls and footerControls.leftmost then
+            footerText:SetPoint("RIGHT", footerControls.leftmost, "LEFT", -4, 0)
+        else
+            footerText:SetPoint("RIGHT", footer, "RIGHT", -16, 0)
+        end
+        footerText:SetJustifyH("LEFT")
+        footerText:SetWordWrap(false)
         footerText:SetFont(theme.font, addon.settings.profile.guideFontSize - 1, "")
         footerText:SetTextColor(0.65, 0.65, 0.7)
-        footerText:SetText("JimJimLevelingBuddy " .. (addon.release or ""))
+        footerText:SetText("JJLB " .. (addon.release or ""))
 
         local sizer = CreateFrame("Button", nil, guideStepsFrame)
         sizer:SetFrameLevel(footer:GetFrameLevel() + 2)
@@ -1415,6 +1425,7 @@ function addon.ui.v2:RegisterRXPV2GuideWindow()
             subtitle = subtitle,
             footer = footer,
             footerBackground = footerBackground,
+            footerControls = footerControls,
             footerText = footerText,
             guideNameFrame = guideNameFrame,
             guideSelectButton = guideSelectButton,

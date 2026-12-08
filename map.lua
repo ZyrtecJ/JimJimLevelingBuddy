@@ -59,7 +59,7 @@ addon.IsInInstance = IsInInstance
 
 addon.enabledFrames["arrowFrame"] = af
 af.IsFeatureEnabled = function ()
-    local shown = not addon.settings.profile.disableArrow and (addon.hideArrow ~= nil and not addon.hideArrow)
+    local shown = not addon.settings.profile.disableArrow and not addon.isPaused and (addon.hideArrow ~= nil and not addon.hideArrow)
     return shown,false
 end
 
@@ -103,6 +103,10 @@ function addon.DrawArrow(self)
     self = self or addon.arrowFrame
 
     if addon.settings.profile.disableArrow or not self then return end
+    if addon.isPaused then
+        self:Hide()
+        return
+    end
     if af.wrongContinent then
         -- If first time setting wrong continent, notify player
         if self.text:GetText() ~= "~" then
@@ -1047,6 +1051,7 @@ local function updateArrowData()
             af:SetShown(
                 not addon.settings.profile.disableArrow
                 and not addon.hideArrow
+                and not addon.isPaused
                 and addon.settings.profile.showEnabled
             )
 
@@ -1220,6 +1225,10 @@ if _G.WorldMapFrame.OnCanvasScaleChanged then
 end
 
 function addon.UpdateGotoSteps()
+    if addon.isPaused then
+        af:Hide()
+        return
+    end
     local hideArrow = false
     local forceArrowUpdate = UnitIsGhost("player") == (af.element ~= corpseWP)
     DisplayLines()

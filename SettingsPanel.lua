@@ -119,8 +119,18 @@ function addon.settings.ChatCommand(input)
         addon.comms.OpenBugReport()
     elseif input == "preview" then
         addon.settings:EnableFramePreviews()
-    elseif input == "smartstart" or input == "smart" then
-        if addon.smartStart then addon.smartStart:Run() end
+    elseif input == "smartstart" or input == "smart" or input == "smartsync" then
+        if addon.RunSmartSync then
+            addon:RunSmartSync()
+        elseif addon.smartStart then
+            addon.smartStart:Run()
+        end
+    elseif input == "pause" then
+        if addon.ToggleGuidePause then addon:ToggleGuidePause() end
+    elseif input == "resume" then
+        if addon.SetGuidePaused then addon:SetGuidePaused(false) end
+    elseif input == "cancel" then
+        if addon.CancelGuide then addon:CancelGuide() end
     elseif input == "help" then
         addon.comms.PrettyPrint(_G.HELP .. "\n" ..
                                     addon.help[L"What are the command line options?"])
@@ -132,6 +142,12 @@ end
 local settingsDBDefaults = {
     profile = {
         enableTracker = true,
+        enableLevelUpAnnounceSolo = false,
+        enableLevelUpAnnounceGroup = false,
+        enableFlyStepAnnouncements = true,
+        alwaysSendBranded = true,
+        checkVersions = true,
+        enableLevelingReportInspections = true,
         levelSplitsHistory = 10,
         levelSplitsFontSize = 11,
         levelSplitsOpacity = 0.9,
@@ -242,6 +258,12 @@ local settingsDBDefaults = {
 
         -- Grouping
         shareQuests = false,
+
+        -- Grouping/V2
+        activePartyStepsV2WindowScale = 1.0,
+        activePartyStepsV2AutoSize = true,
+        shareActiveSteps = true,
+        enableV2ActivePartyStepsFrame = true,
 
         -- V2 UI
         enableV2Interface = false,
@@ -808,8 +830,17 @@ function addon.settings:CreateAceOptionsPanel()
                             if not value then return end
                             local p = self.profile
 
+                            p.checkVersions = true
+                            p.alwaysSendBranded = true
                             p.showUnusedGuides = true
+
                             p.shareQuests = true
+                            p.shareActiveSteps = true
+
+                            p.enableLevelUpAnnounceGroup = true
+                            p.enableFlyStepAnnouncements = true
+                            p.enableCollectStepAnnouncements = true
+                            p.enableCompleteStepAnnouncements = true
                             p.enableQuestAutomation = true
 
                             p.autoSellJunk = true
@@ -1985,6 +2016,23 @@ function addon.settings:CreateAceOptionsPanel()
                             _G.ReloadUI()
                         end
                     },
+                    enableLevelingReportInspections = {
+                        name = L("Enable Leveling Report Inspections") ..
+                            L(" (Beta)"),
+                        desc =
+                            L"Send or receive inspection requests for other JJLB Leveling Reports",
+                        type = "toggle",
+                        width = "full",
+                        order = 1.2,
+                        set = function(info, value)
+                            SetProfileOption(info, value)
+                            addon.tracker:SetupInspections()
+                        end,
+                        disabled = function()
+                            return not addon.settings.profile.enableTracker
+                        end,
+                        hidden = isNotAdvanced
+                    },
                     splitsOptionsHeader = {
                         name = L("Level Splits"),
                         type = "header",
@@ -2111,6 +2159,156 @@ function addon.settings:CreateAceOptionsPanel()
                             return not self.profile.enableTracker or
                                        not self.profile.enablelevelSplits
                         end
+                    }
+                }
+            },
+            communications = {
+                type = "group",
+                name = L("Communications"),
+                order = 6,
+                args = {
+                    checkVersions = {
+                        name = L("Enable Addon Version Checks"),
+                        desc = L("Advertises and compares addon versions with all JJLB users in party"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 1
+                    },
+                    commsLevelUpOptionsHeader = {
+                        name = L("Announcements"),
+                        type = "header",
+                        width = "full",
+                        order = 2.0
+                    },
+                    enableLevelUpAnnounceSolo = {
+                        name = L("Announce Level Ups (Emote)"),
+                        desc = L("Make a public emote when you level up"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 2.1
+                    },
+                    enableLevelUpAnnounceGroup = {
+                        name = L("Announce Level Ups (Party Chat)"),
+                        desc = L("Announce in party chat when you level up"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 2.2
+                    },
+                    enableLevelUpAnnounceGuild = {
+                        name = L("Announce Level Ups (Guild Chat)"),
+                        desc = L("Announce in guild chat when you level up"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 2.3
+                    },
+                    enableCompleteStepAnnouncements = {
+                        name = L("Announce Step completion"),
+                        desc = L("Announce in party chat when you complete certain quests (.complete)"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 2.4
+                    },
+                    enableCollectStepAnnouncements = {
+                        name = L("Announce Step collection"),
+                        desc = L("Announce in party chat when you collect all the items relevant to a quest (.collect)"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 2.5
+                    },
+                    enableFlyStepAnnouncements = {
+                        name = L("Announce Step flying timers"),
+                        desc = L("Announce in party chat where you're flying and how long until you arrive"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 2.6
+                    },
+                    ignoreQuestieConflicts = {
+                        name = L("Ignore Questie announcements"),
+                        desc = L("Send quest and collect step announcements even if Questie is enabled"),
+                        type = "toggle",
+                        width = "full",
+                        order = 2.7,
+                        hidden = not _G.Questie
+                    },
+                    groupCoordinationHeader = {
+                        name = _G.TUTORIAL_TITLE18,
+                        type = "header",
+                        width = "full",
+                        order = 3.0
+                    },
+                    alwaysSendBranded = {
+                        name = L("Send announcements without another JJLB user in group"),
+                        desc = L("Without this checked we will only send announcements if another JJLB user is in your group"),
+                        type = "toggle",
+                        width = "full",
+                        order = 3.1
+                    },
+                    shareQuests = {
+                        name = L("Automatic quest sharing"),
+                        desc = L("Whenever you accept a quest in the guide, the addon tries to share it with your group"),
+                        type = "toggle",
+                        width = optionsWidth,
+                        order = 3.2
+                    },
+                    activePartyStepsV2Header = {
+                        name = L("Active Party Step v2 (Beta)"),
+                        type = "header",
+                        width = "full",
+                        order = 4.0,
+                        hidden = isNotAdvanced
+                    },
+                    enableV2ActivePartyStepsFrame = {
+                        name = L("Enable Active Party Step v2"),
+                        type = "toggle",
+                        width = optionsWidth * 1.5,
+                        order = 4.1,
+                        confirm = requiresReload,
+                        set = function(info, value)
+                            SetProfileOption(info, value)
+                            _G.ReloadUI()
+                        end,
+                        hidden = isNotAdvanced
+                    },
+                    activePartyStepsV2WindowScale = {
+                        name = L("Window Scale"),
+                        type = "range",
+                        width = optionsWidth,
+                        order = 4.2,
+                        min = 0.5,
+                        max = 2,
+                        step = 0.05,
+                        isPercent = true,
+                        set = function(info, value)
+                            SetProfileOption(info, value)
+                            addon.v2:UpdateActiveStepTheme()
+                        end,
+                        hidden = isNotAdvanced,
+                        disabled = function()
+                            return not self.profile.enableV2ActivePartyStepsFrame
+                        end
+                    },
+                    activePartyStepsV2HideBackground = {
+                        name = L("Hide Party Background"),
+                        desc = L("Make background transparent"),
+                        type = "toggle",
+                        width = optionsWidth,
+                        order = 4.3,
+                        set = function(info, value)
+                            SetProfileOption(info, value)
+                            addon.v2:UpdateActiveStepTheme()
+                        end,
+                        hidden = isNotAdvanced,
+                        disabled = function()
+                            return not self.profile.enableV2ActivePartyStepsFrame
+                        end
+                    },
+                    shareActiveSteps = {
+                        name = L("Share Active Step"),
+                        desc = L("Share your Active Step with party members running JJLB"),
+                        type = "toggle",
+                        width = optionsWidth,
+                        order = 4.4,
+                        hidden = isNotAdvanced
                     }
                 }
             },
@@ -3330,7 +3528,12 @@ function addon.settings:CreateAceOptionsPanel()
                             local p = self.profile
                             return
                                 not (p.enableTargetAutomation or p.enableTips or
-                                    p.enableTracker or
+                                    p.enableTracker or p.checkVersions or
+                                    p.enableLevelUpAnnounceSolo or
+                                    p.enableLevelUpAnnounceGroup or
+                                    p.enableFlyStepAnnouncements or
+                                    p.alwaysSendBranded or
+                                    p.enableLevelingReportInspections or
                                     p.enableVendorTreasure or
                                     p.enableItemUpgrades or
                                     p.enableItemUpgradesAH or
@@ -3348,6 +3551,12 @@ function addon.settings:CreateAceOptionsPanel()
                             p.enableTargetAutomation = value
                             p.enableTips = value
                             p.enableTracker = value
+                            p.checkVersions = value
+                            p.enableLevelUpAnnounceSolo = value
+                            p.enableLevelUpAnnounceGroup = value
+                            p.enableFlyStepAnnouncements = value
+                            p.alwaysSendBranded = value
+                            p.enableLevelingReportInspections = value
                             p.enableVendorTreasure = value
                             p.enableItemUpgrades = value
                             p.enableItemUpgradesAH = value

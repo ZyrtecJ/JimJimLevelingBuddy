@@ -7,7 +7,7 @@
 ## Category: Quests
 ## OptionalDeps: Questie, RXPGuides_Themes
 ## SavedVariables: JJLBData, JJLBDB, JJLBSettings, JJLBString
-## SavedVariablesPerCharacter: JJLBCData, JJLBCTrackingData, JJLBCSettings
+## SavedVariablesPerCharacter: JJLBCData, JJLBCTrackingData, JJLBCComms, JJLBCSettings
 
 libs\embeds_Mainline.xml
 locale\enUS.lua

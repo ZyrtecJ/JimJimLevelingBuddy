@@ -19,9 +19,13 @@ local function OnHide(self)
     BarContainer.bars[self:GetLabel()] = nil
     addon:SortTimers()
     if not next(BarContainer.bars) then
-        RXPFrame.Footer.icon:SetAlpha(1)
-        RXPFrame.Footer.text:SetAlpha(1)
-        RXPFrame.Footer.cog:SetAlpha(1)
+        if RXPFrame.SetFooterAlpha then
+            RXPFrame.SetFooterAlpha(1)
+        else
+            RXPFrame.Footer.icon:SetAlpha(1)
+            RXPFrame.Footer.text:SetAlpha(1)
+            RXPFrame.Footer.cog:SetAlpha(1)
+        end
     end
 end
 
@@ -56,7 +60,13 @@ function addon:SortTimers()
         end
     end
 
-    if guideWindow then guideWindow.footerText:SetAlpha(#bars > 0 and 0 or 1) end
+    if guideWindow then
+        local v2Alpha = #bars > 0 and 0 or 1
+        guideWindow.footerText:SetAlpha(v2Alpha)
+        if guideWindow.footerControls then
+            guideWindow.footerControls:SetVisibleAlpha(v2Alpha)
+        end
+    end
 
     table.sort(bars,function(b1,b2)
         return b1.exp > b2.exp
@@ -115,9 +125,13 @@ function addon.HideTimers()
             bar:Hide()
         end
     end
-    RXPFrame.Footer.icon:SetAlpha(1)
-    RXPFrame.Footer.text:SetAlpha(1)
-    RXPFrame.Footer.cog:SetAlpha(1)
+    if RXPFrame.SetFooterAlpha then
+        RXPFrame.SetFooterAlpha(1)
+    else
+        RXPFrame.Footer.icon:SetAlpha(1)
+        RXPFrame.Footer.text:SetAlpha(1)
+        RXPFrame.Footer.cog:SetAlpha(1)
+    end
 end
 
 function addon.ShowTimers()
@@ -131,9 +145,13 @@ function addon.ShowTimers()
         end
     end
     if shown then
-        RXPFrame.Footer.icon:SetAlpha(0)
-        RXPFrame.Footer.text:SetAlpha(0)
-        RXPFrame.Footer.cog:SetAlpha(0)
+        if RXPFrame.SetFooterAlpha then
+            RXPFrame.SetFooterAlpha(0)
+        else
+            RXPFrame.Footer.icon:SetAlpha(0)
+            RXPFrame.Footer.text:SetAlpha(0)
+            RXPFrame.Footer.cog:SetAlpha(0)
+        end
         addon:SortTimers()
     end
 end
@@ -171,9 +189,13 @@ function addon.StartTimer(duration,label,options)
     bar:SetColor(unpack(addon.colors.mapPins))
     bar:SetHeight(BarContainer.height)
     bar:Start()
-    RXPFrame.Footer.icon:SetAlpha(0)
-    RXPFrame.Footer.text:SetAlpha(0)
-    RXPFrame.Footer.cog:SetAlpha(0)
+    if RXPFrame.SetFooterAlpha then
+        RXPFrame.SetFooterAlpha(0)
+    else
+        RXPFrame.Footer.icon:SetAlpha(0)
+        RXPFrame.Footer.text:SetAlpha(0)
+        RXPFrame.Footer.cog:SetAlpha(0)
+    end
 
     addon:SortTimers()
     return bar
