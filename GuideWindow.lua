@@ -1630,7 +1630,7 @@ function addon.CreateMainFrameControlButtons(parent, rightAnchor, offsetX, offse
     smartBtn.icon:SetPoint("CENTER", smartBtn, "CENTER", 0, 0)
     smartBtn.icon:SetVertexColor(0.6, 0.9, 1, 1)
     smartBtn.GetTooltipText = function()
-        return L("Smart Sync"), L("Auto-pick the best guide and step for your character to start a new guide.")
+        return L("Smart Sync"), L("Sync with your active Quest Log, pick the best guide, and route area-to-area to complete quests in batches before turning them in.")
     end
     smartBtn:SetScript("OnClick", function() addon:RunSmartSync() end)
 
@@ -2254,6 +2254,26 @@ function addon:LoadGuide(guide, OnLoad)
 
     if #guide.steps == 0 then
         return addon:LoadGuide(addon.emptyGuide)
+    end
+
+    if not guide.empty and addon.smartStart and addon.smartStart.OptimizeRouteForQuestLog and
+        (addon._forceSmartRoute or (not OnLoad and addon.settings.profile.smartQuestSync ~= false and guideStep == 1)) then
+        local smartStep, summary = addon.smartStart:OptimizeRouteForQuestLog(guide)
+        addon._lastSmartRouteSummary = summary
+        if smartStep and smartStep >= 1 and smartStep <= #guide.steps then
+            guideStep = smartStep
+            guideStepId = nil
+        end
+        if not addon._forceSmartRoute and summary and summary.matchedQuests and summary.matchedQuests > 0 and
+            addon.comms and addon.comms.PrettyPrint then
+            addon.comms.PrettyPrint(
+                L("Synced %s to your Quest Log — %d active quests across %d area(s), then %d turn-in hub(s)."),
+                guide.name or "",
+                summary.matchedQuests,
+                summary.fieldAreas or 0,
+                summary.turninHubs or 0
+            )
+        end
     end
 
     if guideStepId then

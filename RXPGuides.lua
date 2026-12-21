@@ -483,6 +483,55 @@ function addon.GetSkillLevel(skill, useMaxValue)
     end
 end
 
+function addon.HasProfession(profName)
+    if type(profName) ~= "string" then return false end
+    local needle = profName:match("^%s*(.-)%s*$"):lower()
+    if needle == "" then return false end
+
+    if _G.GetProfessions and _G.GetProfessionInfo then
+        for i = 1, 6 do
+            local idx = select(i, _G.GetProfessions())
+            if idx then
+                local name = _G.GetProfessionInfo(idx)
+                if type(name) == "string" and name:lower() == needle then
+                    return true
+                end
+            end
+        end
+    end
+
+    local GetSkillLineInfo = C_SkillInfo and C_SkillInfo.GetSkillLineInfo or _G.GetSkillLineInfo
+    local GetNumSkillLines = C_SkillInfo and C_SkillInfo.GetNumSkillLines or _G.GetNumSkillLines
+    if GetSkillLineInfo and GetNumSkillLines then
+        for i = 1, GetNumSkillLines() do
+            local skillName, _, _, skillRank = GetSkillLineInfo(i)
+            if type(skillName) == "table" then
+                local t = skillName
+                skillName = t.name
+                skillRank = t.rank
+            end
+            if type(skillName) == "string" and skillName:lower() == needle and (skillRank or 0) > 0 then
+                return true
+            end
+        end
+    end
+
+    if addon.professionID then
+        local key = needle:gsub("%s+", "")
+        local ids = addon.professionID[key]
+        if ids then
+            for i = 1, #ids do
+                local id = ids[i]
+                if (addon.IsPlayerSpell and addon.IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
+end
+
 
 
 local function ChangeStep(srcGuide,srcStep,destGuide,destStep,func)

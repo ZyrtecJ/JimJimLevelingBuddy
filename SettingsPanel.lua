@@ -119,7 +119,7 @@ function addon.settings.ChatCommand(input)
         addon.comms.OpenBugReport()
     elseif input == "preview" then
         addon.settings:EnableFramePreviews()
-    elseif input == "smartstart" or input == "smart" or input == "smartsync" then
+    elseif input == "smartstart" or input == "smart" or input == "smartsync" or input == "sync" or input == "route" then
         if addon.RunSmartSync then
             addon:RunSmartSync()
         elseif addon.smartStart then
@@ -165,6 +165,7 @@ local settingsDBDefaults = {
         anchorOrientation = "top",
         chromieTime = "auto",
         enableXpStepSkipping = true,
+        smartQuestSync = true,
         enableAutomaticXpRate = true,
         showFlightTimers = true,
 
@@ -645,14 +646,18 @@ function addon.settings:CreateAceOptionsPanel()
             },
             smartStartButton = {
                 order = 1.15,
-                name = L("Smart Start"),
-                desc = L("Automatically pick the best 1-60 guide and step for your current level, zone, and quests"),
+                name = L("Smart Sync"),
+                desc = L("Sync with your active Quest Log, pick the best guide, and route area-to-area to complete quests in batches before turning them in."),
                 type = "execute",
                 width = "normal",
                 func = function()
                     C_Timer.After(0, function()
                         addon.settings.CloseSettings()
-                        if addon.smartStart then addon.smartStart:Run() end
+                        if addon.RunSmartSync then
+                            addon:RunSmartSync()
+                        elseif addon.smartStart then
+                            addon.smartStart:Run()
+                        end
                     end)
                 end
             },
@@ -725,6 +730,13 @@ function addon.settings:CreateAceOptionsPanel()
                         width = optionsWidth,
                         order = 1.4,
                         hidden = isNotAdvanced,
+                    },
+                    smartQuestSync = {
+                        name = L("Smart Quest-Log Sync"),
+                        desc = L("Sync guides to your active Quest Log, auto-skip unlearned profession or missing earlier quests, and route area-to-area to batch completions and turn-ins."),
+                        type = "toggle",
+                        width = optionsWidth,
+                        order = 1.45,
                     },
                     featuresHeader = {
                         name = _G.FEATURES_LABEL,

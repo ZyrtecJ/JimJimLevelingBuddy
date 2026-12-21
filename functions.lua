@@ -116,7 +116,7 @@ events.destroy = events.collect
 events.buy = events.collect
 events.buyAll = events.buy
 events.buyUntilBroke = events.buy
-events.accept = {"QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED"}
+events.accept = {"QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "QUEST_LOG_UPDATE", UNIT_QUEST_LOG_CHANGED}
 events.turnin = {"QUEST_TURNED_IN","QUEST_LOG_UPDATE", UNIT_QUEST_LOG_CHANGED}
 if C_EventUtils and C_EventUtils.IsEventValid("STOP_MOVIE") then
     events.complete = {"QUEST_LOG_UPDATE", "CINEMATIC_STOP", "STOP_MOVIE", UNIT_QUEST_LOG_CHANGED}
@@ -323,7 +323,11 @@ function addon.ExpandQuestHeaders()
             isCollapsed = qInfo and qInfo.isCollapsed
         end
         if isCollapsed then
-            _G.ExpandQuestHeader(0)
+            if _G.ExpandQuestHeader then
+                _G.ExpandQuestHeader(0)
+            elseif C_QuestLog and C_QuestLog.ExpandHeader then
+                C_QuestLog.ExpandHeader(0)
+            end
             return
         end
     end
@@ -406,7 +410,21 @@ function addon.IsQuestComplete(id)
     if not id then return end
 
     if C_QuestLog.IsComplete then
-        return C_QuestLog.IsComplete(id)
+        if C_QuestLog.IsComplete(id) then return true end
+        if C_QuestLog.GetQuestObjectives and (C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id)) then
+            local objs = C_QuestLog.GetQuestObjectives(id)
+            if objs and #objs > 0 then
+                local allDone = true
+                for i = 1, #objs do
+                    if not objs[i].finished then
+                        allDone = false
+                        break
+                    end
+                end
+                if allDone then return true end
+            end
+        end
+        return false
     else
         addon.ExpandQuestHeaders()
         for i = 1, GetNumQuests() do
@@ -421,11 +439,13 @@ end
 local IsQuestComplete = addon.IsQuestComplete
 
 local function IsOnQuest(id)
-    local quest = C_QuestLog.IsOnQuest(id)
+    if not id then return false end
+    local quest = (C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id)) or
+                  (C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(id) ~= nil) or false
     local recent = addon.recentAccept[id]
     if quest then
         addon.recentAccept[id] = nil
-    elseif recent and GetTime()-recent < 2 then
+    elseif recent and GetTime() - recent < 2 then
         return true
     end
     return quest
@@ -449,6 +469,60 @@ end
 addon.IsOnQuest = IsOnQuest
 addon.IsQuestTurnedIn = IsQuestTurnedIn
 addon.IsQuestComplete = IsQuestComplete
+
+function addon.IsUnlearnedProfessionQuest(element, step)
+    if not (element and element.questId) then return false end
+    if IsOnQuest(element.questId) or IsQuestTurnedIn(element.questId) then return false end
+
+    local src = element.text
+    local profName = type(src) == "string" and src:match("Camping 101:%s*([%a ]+)")
+    if not profName and step and type(step.title) == "string" then
+        profName = step.title:match("Camping 101:%s*([%a ]+)")
+    end
+    if profName then
+        profName = profName:match("^%s*(.-)%s*$")
+        if profName ~= "" and addon.HasProfession and not addon.HasProfession(profName) then
+            return true, profName
+        end
+    end
+    return false
+end
+
+function addon.IsQuestAcceptedAtOrAfterStep(questId, stepIndex)
+    local guide = addon.currentGuide
+    local steps = guide and guide.steps
+    if not (questId and stepIndex and steps) then return false end
+    for i = stepIndex, #steps do
+        local s = steps[i]
+        if s and s.elements then
+            for j = 1, #s.elements do
+                local el = s.elements[j]
+                if el.tag == "accept" and el.questId == questId then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+function addon.ShouldAutoSkipMissingQuest(element, step)
+    if addon.settings and addon.settings.profile and addon.settings.profile.smartQuestSync == false then
+        return false
+    end
+    if not (element and element.questId and step) then return false end
+    local id = element.questId
+    if IsOnQuest(id) or IsQuestTurnedIn(id) then return false end
+    if addon.IsUnlearnedProfessionQuest(element, step) then
+        return true, "profession"
+    end
+    if (element.tag == "complete" or element.tag == "finish" or element.tag == "turnin") and step.active and step.index then
+        if not addon.IsQuestAcceptedAtOrAfterStep(id, step.index) then
+            return true, "missing"
+        end
+    end
+    return false
+end
 
 local function GetQuestId(src,guide,checkMirror)
     if type(guide) ~= "table" then
@@ -754,6 +828,41 @@ function addon.GetQuestObjectives(id, step, useCache)
     local questObjectivesCache = JJLBCData.questObjectivesCache
     local err = false
     if IsOnQuest(id) then
+        if C_QuestLog and C_QuestLog.GetQuestObjectives then
+            local cObjs = C_QuestLog.GetQuestObjectives(id)
+            if cObjs and #cObjs > 0 then
+                local cInfo = {}
+                for j = 1, #cObjs do
+                    local o = cObjs[j]
+                    local req = o.numRequired
+                    local ful = o.numFulfilled
+                    if not req or req == 0 then
+                        req = 1
+                        ful = o.finished and 1 or 0
+                    end
+                    cInfo[j] = {
+                        text = o.text or "",
+                        type = o.type or "event",
+                        numRequired = req,
+                        numFulfilled = ful or 0,
+                        finished = o.finished and true or false
+                    }
+                end
+                CacheQuest(id, cInfo)
+                return cInfo
+            elseif cObjs and #cObjs == 0 and IsQuestComplete(id) then
+                local cInfo = {{
+                    text = L("Objective Complete"),
+                    type = "event",
+                    numRequired = 1,
+                    numFulfilled = 1,
+                    finished = true,
+                    generated = true,
+                }}
+                CacheQuest(id, cInfo)
+                return cInfo
+            end
+        end
         local questInfo = {}
         local questFound
         addon.ExpandQuestHeaders()
@@ -1280,9 +1389,19 @@ function addon.functions.accept(self, ...)
         local completed = element.completed
 
         if isQuestAccepted then
+            element.autoSkippedMissing = nil
             addon.SetElementComplete(self, true)
             -- elseif skip then
             --    addon.SetElementComplete(self)
+        elseif step.active and addon.settings and addon.settings.profile and
+            addon.settings.profile.smartQuestSync ~= false and
+            addon.IsUnlearnedProfessionQuest(element, step) then
+            element.autoSkippedMissing = true
+            addon.SetElementComplete(self, false)
+        elseif element.autoSkippedMissing and not addon.IsUnlearnedProfessionQuest(element, step) then
+            element.autoSkippedMissing = nil
+            element.skip = false
+            addon.SetElementIncomplete(self)
         elseif event == "QUEST_REMOVED" and arg1 == id and not element.skip then
             addon.SetElementIncomplete(self)
         end
@@ -1507,14 +1626,25 @@ function addon.functions.turnin(self, ...)
             end
             SetRecentTurnIn(id)
             addon.SetElementComplete(self)
-        elseif isComplete and event ~= "WindowUpdate" and step.active then
+        elseif isComplete and event ~= "WindowUpdate" then
+            element.autoSkippedMissing = nil
             SetRecentTurnIn(id)
             addon.SetElementComplete(self, true)
         end
 
         if step.active then
+            if element.autoSkippedMissing and IsOnQuest(id) then
+                element.autoSkippedMissing = nil
+                element.skip = false
+                addon.SetElementIncomplete(self)
+            end
             if (element.skipIfMissing and not IsOnQuest(id)) or (element.skipIfIncomplete and not IsQuestComplete(id)) then
                 addon.SetElementComplete(self, true)
+                ProcessItems(false, step, id, true)
+                addon.UpdateItemFrame()
+            elseif not isComplete and addon.ShouldAutoSkipMissingQuest(element, step) then
+                element.autoSkippedMissing = true
+                addon.SetElementComplete(self, false)
                 ProcessItems(false, step, id, true)
                 addon.UpdateItemFrame()
             elseif not event then
@@ -1844,7 +1974,12 @@ function addon.functions.complete(self, ...)
     local id = self.element.questId
     id = GetQuestId(id,nil,true)
     if IsQuestTurnedIn(id) then
+        element.autoSkippedMissing = nil
         addon.SetElementComplete(self,true)
+    elseif element.autoSkippedMissing and IsOnQuest(id) then
+        element.autoSkippedMissing = nil
+        element.skip = false
+        addon.SetElementIncomplete(self)
     end
     if not event then
         if step.active and addon.questCompleteItems[id] then
@@ -1861,6 +1996,11 @@ function addon.functions.complete(self, ...)
         addon.UpdateQuestCompletionData(self)
         if step.active and element.skipIfMissing and not IsOnQuest(element.questId) then
             addon.SetElementComplete(self,true)
+        elseif step.active and not IsQuestTurnedIn(id) and not IsOnQuest(id) and
+            addon.ShouldAutoSkipMissingQuest(element, step) then
+            element.autoSkippedMissing = true
+            addon.SetElementComplete(self, false)
+            return
         end
         if step.active and C_SuperTrack and not step.track and not element.completed then
             C_SuperTrack.SetSuperTrackedQuestID(id)
@@ -1884,6 +2024,11 @@ function addon.functions.complete(self, ...)
         elseif step.active and event ~= "WindowUpdate" then
             if element.skipIfMissing and not IsOnQuest(element.questId) then
                 addon.SetElementComplete(self,true)
+            elseif not IsQuestTurnedIn(id) and not IsOnQuest(id) and
+                addon.ShouldAutoSkipMissingQuest(element, step) then
+                element.autoSkippedMissing = true
+                addon.SetElementComplete(self, false)
+                return
             else
                 addon.updateActiveQuest[self] = addon.UpdateQuestCompletionData
             end
@@ -1931,10 +2076,20 @@ function addon.functions.finish(self, ...)
             addon.UpdateStepText(self)
         end
     end
+    if element.autoSkippedMissing and IsOnQuest(id) then
+        element.autoSkippedMissing = nil
+        element.skip = false
+        addon.SetElementIncomplete(self)
+    end
     if IsQuestTurnedIn(id) or (IsOnQuest(id) and IsQuestComplete(id)) then
+        element.autoSkippedMissing = nil
         addon.SetElementComplete(self)
-    elseif step.active and element.skipIfMissing and not IsOnQuest(id) then
-        addon.SetElementComplete(self, true)
+    elseif step.active and ((element.skipIfMissing and not IsOnQuest(id)) or
+        addon.ShouldAutoSkipMissingQuest(element, step)) then
+        if not element.skipIfMissing then
+            element.autoSkippedMissing = true
+        end
+        addon.SetElementComplete(self, element.skipIfMissing and true or false)
     end
 end
 

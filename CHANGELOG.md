@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.3 (2026-12-20)
+
+- Improved WoW Forever (`16001`) Quest Log detection: added `C_QuestLog.GetQuestObjectives` objective reading, `GetLogIndexForQuestID` fallback in `IsOnQuest`, objective-completion fallback in `IsQuestComplete`, `C_QuestLog.ExpandHeader` fallback in `ExpandQuestHeaders`, and `QUEST_LOG_UPDATE` / `UNIT_QUEST_LOG_CHANGED` events on `.accept`.
+- Added **Smart Quest-Log Sync** (enabled by default in General settings) with live auto-skipping of unlearned `Camping 101` profession quests (via new `addon.HasProfession` helper) and passed earlier quests not in your Quest Log; skipped quests stay manually toggleable and automatically un-skip if accepted later.
+- Upgraded `SmartStart` into an **Area-to-Area Multi-Quest Batching & Turn-In Router** (`/jjlb smartsync`, `/jjlb sync`, `/jjlb route`, and the Smart Sync footer button): parses nearby chapters to match your active Quest Log, automatically syncs guides loaded fresh mid-questing, picks up nearby hub quests, clusters active objectives geographically to complete multiple quests per area (handling in-field chain handoffs in order), and batches hub turn-ins afterward.
+
 ## v1.0.2 (2026-12-20)
 
 - Fixed oversized unwrapped world map and minimap pin tooltips (`map.lua`): enabled word-wrapping on all lines, deduplicated repeated step headers and step lines, capped mega-hub pin tooltips at 22 lines with a summary line, and added edge-aware left/right anchoring and screen clamping.
