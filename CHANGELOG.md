@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.2 (2026-12-20)
+
+- Fixed oversized unwrapped world map and minimap pin tooltips (`map.lua`): enabled word-wrapping on all lines, deduplicated repeated step headers and step lines, capped mega-hub pin tooltips at 22 lines with a summary line, and added edge-aware left/right anchoring and screen clamping.
+- Wrapped and clamped related tooltips across the addon (`GuideWindow.lua`, `QuestLog.lua`, `Talents.lua`, `CptStadicsVendorTreasures.lua`, `Targeting.lua`, `UI/V2/Core.lua`, `ItemUpgrades.lua`) and added forbidden-frame / owner-guarded tooltip hiding.
+- Wrapped floating waypoint arrow labels at 220px, cached arrow title color substitution, fixed pooled circle pin sizing and mouse/reference cleanup, removed world-map canvas flicker, and fixed loop waypoint reset checks.
+- Added runtime safety and performance improvements: batched background `BottomFrame` refreshes in `RXPGuides.lua`, guarded WoW Forever surname and secret-value checks in `RXPGuides.lua` / `Communications.lua` / `LevelingTracker.lua`, prevented `UnitXPMax` division-by-zero, prevented duplicate `NotifyInspect` hook stacking, and guarded `Targeting.lua` party marker lookups.
+
 ## v1.0.1 (2026-12-08)
 
 - Added WoW Forever addon metadata to `JimJimLevelingBuddy.toc` (`IconTexture`, WoW Forever `Notes`, `X-Flavor: Forever`, `X-Category`, and `X-Website`, keeping `Interface: 16001` / `AllowLoadGameType: camelot`).
