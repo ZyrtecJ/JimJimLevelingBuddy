@@ -212,12 +212,13 @@ function addon.ActiveStepElementOnEnter(frame)
     if not tooltip then return end
 
     _G.GameTooltip:SetOwner(frame, "ANCHOR_BOTTOM", 0, -10)
+    _G.GameTooltip:SetClampedToScreen(true)
     _G.GameTooltip:ClearLines()
-    _G.GameTooltip:AddLine(tooltip, 1, 1, 1)
+    _G.GameTooltip:AddLine(tooltip, 1, 1, 1, true)
 
     local debugId = element and (element.questId or element.tooltip)
     if isCheckbox and addon.settings.profile.debug and debugId then
-        _G.GameTooltip:AddLine(tostring(debugId), 0.65, 0.7, 0.9)
+        _G.GameTooltip:AddLine(tostring(debugId), 0.65, 0.7, 0.9, true)
     end
 
     _G.GameTooltip:Show()
@@ -1509,8 +1510,9 @@ function addon.CreateMainFrameControlButtons(parent, rightAnchor, offsetX, offse
         local title, desc = btn.GetTooltipText and btn:GetTooltipText()
         if not title then return end
         _G.GameTooltip:SetOwner(btn, "ANCHOR_TOP", 0, 4)
+        _G.GameTooltip:SetClampedToScreen(true)
         _G.GameTooltip:ClearLines()
-        _G.GameTooltip:AddLine(title, 1, 0.82, 0)
+        _G.GameTooltip:AddLine(title, 1, 0.82, 0, true)
         if desc then
             _G.GameTooltip:AddLine(desc, 1, 1, 1, true)
         end

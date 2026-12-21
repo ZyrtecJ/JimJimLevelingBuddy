@@ -925,13 +925,14 @@ end
 local fOnEnter = function(self)
     if self:IsForbidden() or GameTooltip:IsForbidden() or not self.targetData then return end
 
-    GameTooltip:ClearLines()
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, 0)
+    GameTooltip:SetClampedToScreen(true)
+    GameTooltip:ClearLines()
 
     if self.targetData.kind == "friendly" then
-        GameTooltip:AddLine(self.targetData.name, 0, 1, 0)
+        GameTooltip:AddLine(self.targetData.name, 0, 1, 0, true)
     else
-        GameTooltip:AddLine(self.targetData.name, 1, 0, 0)
+        GameTooltip:AddLine(self.targetData.name, 1, 0, 0, true)
     end
 
     GameTooltip:Show()
@@ -940,7 +941,7 @@ end
 local fOnLeave = function(self)
     if self:IsForbidden() or _G.GameTooltip:IsForbidden() then return end
 
-    GameTooltip:Hide()
+    if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
 end
 
 function addon.targeting:GetMarkerIndex(kind, kindIndex)
@@ -953,7 +954,10 @@ function addon.targeting:GetMarkerIndex(kind, kindIndex)
         --- party2: diamond and square
         --- party3: triangle and skull
         --- party4: star and cross
-        kindIndex = addon.comms.state.group.members[addon.player.name].markerIndex
+        local member = addon.comms.state.group.members and addon.comms.state.group.members[addon.player.name]
+        if member and member.markerIndex then
+            kindIndex = member.markerIndex
+        end
     end
 
     -- kindIndex is always >= 1, but to preserve modulus do -1

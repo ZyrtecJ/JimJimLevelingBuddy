@@ -291,15 +291,16 @@ function addon.talents:UpdateTalentsButton()
         button:SetScript("OnEnter", function(this)
             if this:IsForbidden() or GameTooltip:IsForbidden() then return end
             GameTooltip:SetOwner(this, "ANCHOR_TOPLEFT", iconReference.size, 0)
+            GameTooltip:SetClampedToScreen(true)
             GameTooltip:ClearLines()
 
             local guide = addon.talents:GetCurrentGuide()
             if guide then
-                GameTooltip:AddLine(guide.name)
-                GameTooltip:AddLine(L("Left click to apply talents"), 0, 1, 0)
-                GameTooltip:AddLine(fmt("%s: %d - %d", _G.LEVEL_RANGE, guide.minLevel, guide.maxLevel), 1, 1, 1)
+                GameTooltip:AddLine(guide.name, nil, nil, nil, true)
+                GameTooltip:AddLine(L("Left click to apply talents"), 0, 1, 0, true)
+                GameTooltip:AddLine(fmt("%s: %d - %d", _G.LEVEL_RANGE, guide.minLevel, guide.maxLevel), 1, 1, 1, true)
             else
-                GameTooltip:AddLine(L("Welcome to JimJimLevelingBuddy\nRight click to pick a guide"))
+                GameTooltip:AddLine(L("Welcome to JimJimLevelingBuddy\nRight click to pick a guide"), nil, nil, nil, true)
             end
 
             GameTooltip:Show()
@@ -307,7 +308,7 @@ function addon.talents:UpdateTalentsButton()
 
         button:SetScript("OnLeave", function(this)
             if this:IsForbidden() or GameTooltip:IsForbidden() then return end
-            GameTooltip:Hide()
+            if GameTooltip:GetOwner() == this then GameTooltip:Hide() end
         end)
 
         self.talentsButton = button
@@ -804,17 +805,19 @@ end
 
 if addon.game ~= "CATA" then
     talentTooltips.updateFunc = function(self)
+        if GameTooltip:IsForbidden() then return end
         local tooltip = talentTooltips.data[self:GetID()]
         if not tooltip then return end
 
         -- Handle refreshing of UI
-        GameTooltip:AddLine(tooltip, 1, 1, 1)
+        GameTooltip:AddLine(tooltip, 1, 1, 1, true)
 
         -- Force tooltip redraw
         GameTooltip:Show()
     end
 else
     talentTooltips.updateFunc = function(talentIndexFrame)
+        if GameTooltip:IsForbidden() then return end
         if not (talentIndexFrame.RXP and talentIndexFrame.RXP.levels) then return end
 
         -- Because drawing at tooltip time, extra step required to order it vs everytime in drawTalents
@@ -830,7 +833,7 @@ else
         local rxpTooltip = fmt("%s\n%s%s: %s %s|r", talentIndexFrame.RXP.tooltipTextHeader, addon.colors.tooltip,
                                _G.TRADE_SKILLS_LEARNED_TAB, _G.LEVEL, levelsCsv)
         -- Handle refreshing of UI
-        GameTooltip:AddLine(rxpTooltip, 1, 1, 1)
+        GameTooltip:AddLine(rxpTooltip, 1, 1, 1, true)
 
         -- Force tooltip redraw
         GameTooltip:Show()

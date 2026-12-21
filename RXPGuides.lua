@@ -216,7 +216,11 @@ addon.player = {
 }
 if addon.game == "FOREVER" then
     local firstName, lastName = UnitName("player")
-    addon.player.name = fmt("%s %s", firstName, lastName)
+    if lastName and lastName ~= "" then
+        addon.player.name = fmt("%s %s", firstName, lastName)
+    else
+        addon.player.name = firstName
+    end
 else
     addon.player.name = UnitName("player")
 end
@@ -2221,6 +2225,7 @@ function addon.LegacyUpdateLoop()
     elseif cycle32 == 29 then
         addon.tickers.CycleThirty()
     elseif skip ~= 1 and not guideLoaded and addon.currentGuide and
+           not addon.currentGuide.empty and addon.RXPFrame.BottomFrame:IsShown() and
            not addon.v2:IsGuideWindowEnabled() then
 
         event = event .. "/istep"
@@ -2241,12 +2246,15 @@ function addon.LegacyUpdateLoop()
 
         stepCounter = stepCounter + batchSize
 
-        for n = stepCounter,stepCounter + batchSize do
-            if n <= max then
-                C_Timer.After(0,function()
-                    addon.RXPFrame.BottomFrame.UpdateFrame(nil,n)
-                end)
-            end
+        local batchStart = stepCounter
+        local batchEnd = math.min(stepCounter + batchSize, max)
+        if batchStart <= batchEnd then
+            C_Timer.After(0, function()
+                if not addon.currentGuide or addon.currentGuide.empty then return end
+                for n = batchStart, batchEnd do
+                    addon.RXPFrame.BottomFrame.UpdateFrame(nil, n)
+                end
+            end)
         end
         updateStepIndex = (updateStepIndex + 1) % 8
         --print(stepCounter,updateStepIndex)

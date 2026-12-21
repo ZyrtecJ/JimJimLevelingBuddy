@@ -1017,8 +1017,9 @@ function addon.ui.v2.Button_OnEnter(button)
     if button:IsForbidden() or _G.GameTooltip:IsForbidden() then return end
 
     _G.GameTooltip:SetOwner(button, "ANCHOR_TOP")
+    _G.GameTooltip:SetClampedToScreen(true)
     _G.GameTooltip:ClearLines()
-    _G.GameTooltip:AddLine(button.rxpTooltipText, 1, 1, 1)
+    _G.GameTooltip:AddLine(button.rxpTooltipText, 1, 1, 1, true)
     _G.GameTooltip:Show()
 end
 
@@ -2634,15 +2635,16 @@ function addon.ui.v2:RegisterRXPV2ActiveStepItem()
         if button:IsForbidden() or _G.GameTooltip:IsForbidden() then return end
 
         _G.GameTooltip:SetOwner(button.rxpHoverFrame, "ANCHOR_NONE")
+        _G.GameTooltip:SetClampedToScreen(true)
         _G.GameTooltip:ClearAllPoints()
         _G.GameTooltip:SetPoint("BOTTOM", button.rxpHoverFrame, "TOP", 0, 6)
         _G.GameTooltip:ClearLines()
-        _G.GameTooltip:AddLine(L("Skip step"), 1, 1, 1)
+        _G.GameTooltip:AddLine(L("Skip step"), 1, 1, 1, true)
 
         local element = button:GetParent().element
 
         if addon.settings.profile.debug and element and element.tooltip then
-            _G.GameTooltip:AddLine(tostring(element.tooltip), 0.65, 0.7, 0.9)
+            _G.GameTooltip:AddLine(tostring(element.tooltip), 0.65, 0.7, 0.9, true)
         end
 
         _G.GameTooltip:Show()
@@ -2652,7 +2654,9 @@ function addon.ui.v2:RegisterRXPV2ActiveStepItem()
         button.rxpHovered = nil
         updateElementCheckbox(button)
 
-        if not button:IsForbidden() and not _G.GameTooltip:IsForbidden() then _G.GameTooltip:Hide() end
+        if not button:IsForbidden() and not _G.GameTooltip:IsForbidden() and _G.GameTooltip:GetOwner() == button.rxpHoverFrame then
+            _G.GameTooltip:Hide()
+        end
     end
 
     local function elementTextOnHyperlinkClick(_, link, text, button) _G.SetItemRef(link, text, button) end

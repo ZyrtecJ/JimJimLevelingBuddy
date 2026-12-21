@@ -52,15 +52,16 @@ function addon.UpdateQuestButton(index)
                 return
             end
             _G.GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -10)
+            _G.GameTooltip:SetClampedToScreen(true)
             _G.GameTooltip:ClearLines()
-            _G.GameTooltip:AddLine(self.tooltip)
+            _G.GameTooltip:AddLine(self.tooltip, nil, nil, nil, true)
             _G.GameTooltip:Show()
         end
         local function tpOnLeave(self)
             if self:IsForbidden() or _G.GameTooltip:IsForbidden() then
                 return
             end
-            _G.GameTooltip:Hide()
+            if _G.GameTooltip:GetOwner() == self then _G.GameTooltip:Hide() end
         end
         button:SetScript("OnEnter", tpOnEnter)
         button:SetScript("OnLeave", tpOnLeave)
@@ -398,7 +399,7 @@ local function SetItemTooltip(tooltip, tooltipInfo)
                 local guideName = prefix .. addon.icons.turnin .. entry.name .. groupText
                 if not activeGuides[guideName] then
                     activeGuides[guideName] = true
-                    tooltip:AddLine(guideName)
+                    tooltip:AddLine(guideName, nil, nil, nil, true)
                     prefix = ""
                 end
             end

@@ -505,7 +505,7 @@ local function TooltipSetItem(tooltip, ...)
             if #lines > 0 then
                 tooltip:AddLine(fmt("%s - %s", addon.title, _G.ITEM_UPGRADE))
 
-                for _, line in ipairs(lines) do tooltip:AddLine(line) end
+                for _, line in ipairs(lines) do tooltip:AddLine(line, nil, nil, nil, true) end
             end
         end
 
@@ -523,7 +523,7 @@ local function TooltipSetItem(tooltip, ...)
             if #lines > 0 then
                 tooltip:AddLine(fmt("%s - %s SC", addon.title, _G.ITEM_UPGRADE))
 
-                for _, line in ipairs(lines) do tooltip:AddLine(line) end
+                for _, line in ipairs(lines) do tooltip:AddLine(line, nil, nil, nil, true) end
             end
         end
 
@@ -590,7 +590,7 @@ local function TooltipSetItem(tooltip, ...)
 
         if addon.settings.profile.enableTotalEP then enableTotalEPLines(itemData, lines) end
 
-        for _, line in ipairs(lines) do tooltip:AddLine(line) end
+        for _, line in ipairs(lines) do tooltip:AddLine(line, nil, nil, nil, true) end
     end
 
     tooltip:Show()

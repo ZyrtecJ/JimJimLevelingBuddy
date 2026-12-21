@@ -188,6 +188,7 @@ end
 
 local questXPPrefix = _G.COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED:sub(0, 5)
 function addon.comms:CHAT_MSG_COMBAT_XP_GAIN(_, text, ...)
+    if not text or addon.IsSecretValue(text) then return end
     if questXPPrefix == text:sub(0, #questXPPrefix) then return end
 
     local xpGained = tonumber(smatch(text, "%d+"))
@@ -234,13 +235,15 @@ function addon.comms:TallyGroup(xp)
 end
 
 function addon.comms:AnnounceSelf(command)
+    local maxXP = UnitXPMax("player")
+    local xpPercentage = (maxXP and maxXP > 0) and floor(100 * UnitXP("player") / maxXP) or 0
     local data = {
         command = command,
         player = {
             name = addon.player.name,
             class = addon.player.class,
             level = addon.player.level,
-            xpPercentage = floor(100 * UnitXP("player") / UnitXPMax("player"))
+            xpPercentage = xpPercentage
         },
         addon = {release = addon.release}
     }

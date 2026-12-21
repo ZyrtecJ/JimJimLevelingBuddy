@@ -409,7 +409,7 @@ end
 
 function Frame:ShowPinTooltip(pin)
 
-    if pin == nil then return end
+    if pin == nil or pin:IsForbidden() or GameTooltip:IsForbidden() then return end
 
     local npcData = pin.__data
 
@@ -420,16 +420,20 @@ function Frame:ShowPinTooltip(pin)
 
     local npcColor = CLASS_COLORS[npcClass]
 
-    GameTooltip:SetOwner(pin, "ANCHOR_BOTTOMRIGHT")
+    local cx = pin:GetCenter()
+    local uiW = UIParent and UIParent:GetWidth()
+    local anchor = (cx and uiW and cx > uiW * 0.55) and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+    GameTooltip:SetOwner(pin, anchor)
+    GameTooltip:SetClampedToScreen(true)
     GameTooltip:SetText(npcData.name, npcColor[1], npcColor[2], npcColor[3])
-    GameTooltip:AddLine(npcClass, 0.7, 0.7, 0.7)
+    GameTooltip:AddLine(npcClass, 0.7, 0.7, 0.7, true)
 
     if next(npcLoot) ~= nil then
         local lowerItemBound = addon.player.level - 10
         local upperItemBound = addon.player.level + 5
 
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Notable Items:")
+        GameTooltip:AddLine("Notable Items:", nil, nil, nil, true)
 
         local itemName, itemRarity, itemRarityR, itemRarityG, itemRarityB, itemMinLevel
 
@@ -439,10 +443,10 @@ function Frame:ShowPinTooltip(pin)
             if itemName ~= nil and (itemMinLevel and itemMinLevel > lowerItemBound and itemMinLevel < upperItemBound) then
                 itemRarityR, itemRarityG, itemRarityB = GetItemQualityColor(itemRarity)
 
-                GameTooltip:AddLine(itemName, itemRarityR, itemRarityG, itemRarityB)
+                GameTooltip:AddLine(itemName, itemRarityR, itemRarityG, itemRarityB, true)
             end
         end
-        GameTooltip:AddLine("(Click to view)", 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("(Click to view)", 0.7, 0.7, 0.7, true)
     end
 
     GameTooltip:Show()
@@ -451,6 +455,7 @@ end
 
 function Frame:HidePinTooltip()
     TOOLTIP_LOOT_INDEX = 1
+    if GameTooltip:IsForbidden() then return end
     GameTooltip:Hide()
 end
 

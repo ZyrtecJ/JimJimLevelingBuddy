@@ -118,14 +118,20 @@ function addon.tracker:SetupInspections()
         self:RegisterComm(self._commPrefix)
 
         local UnitGUID, UnitIsEnemy = UnitGUID, UnitIsEnemy
-        hooksecurefunc("NotifyInspect", function(unit)
-            if not addon.settings.profile.enableLevelingReportInspections then return end
+        if not self._notifyInspectHooked then
+            self._notifyInspectHooked = true
+            hooksecurefunc("NotifyInspect", function(unit)
+                if not addon.settings.profile.enableLevelingReportInspections then return end
 
-            -- Gearscore addons inspect on mouseover/nameplate/etc, JJLB only inspects via target
-            if unit ~= "target" or UnitIsEnemy("player", unit) then return end
+                -- Gearscore addons inspect on mouseover/nameplate/etc, JJLB only inspects via target
+                if unit ~= "target" or UnitIsEnemy("player", unit) then return end
 
-            addon.tracker.state.inspectionRequests[UnitGUID(unit)] = true
-        end)
+                local guid = UnitGUID(unit)
+                if not guid or addon.IsSecretValue(guid) then return end
+
+                addon.tracker.state.inspectionRequests[guid] = true
+            end)
+        end
     else
         self:UnregisterEvent("INSPECT_READY")
     end
@@ -1411,9 +1417,10 @@ function addon.tracker:OnCommReceived(prefix, data, distribution, sender)
     local status, obj = self:Deserialize(data)
 
     addon.comms.PrettyDebug("Deserialize:status %s", tostring(status))
-    if not status or not obj.command then return end
+    if not status or type(obj) ~= "table" or not obj.command then return end
 
     if obj.command == 'LEVEL_REPORT_REQ' then
+        if not (addon.tracker.state.login and addon.tracker.state.login.time) then return end
         local secondsSinceLogin = difftime(time(), addon.tracker.state.login.time)
 
         local sz = self:Serialize({
@@ -1428,15 +1435,17 @@ function addon.tracker:OnCommReceived(prefix, data, distribution, sender)
         addon.comms.PrettyDebug("Responding to LEVEL_REPORT_REQ, from %s", sender)
         self:SendCommMessage(self._commPrefix, sz, "WHISPER", sender)
     elseif obj.command == 'LEVEL_REPORT_RESP' then
-        if sender ~= obj.playerName then
+        local senderShort = Ambiguate and Ambiguate(sender, "short") or sender
+        if sender ~= obj.playerName and senderShort ~= obj.playerName then
             if d then
-                addon.comms.PrettyDebug("Invalid LEVEL_REPORT_RESP, %s != %s", sender, obj.playerName)
-                return
+                addon.comms.PrettyDebug("Invalid LEVEL_REPORT_RESP, %s != %s", sender, tostring(obj.playerName))
             end
+            return
         end
         addon.comms.PrettyDebug("Caching LEVEL_REPORT_RESP, from %s at %s", sender, obj.compileTime)
 
         self.state.otherReports[sender] = obj
+        if not _G.InspectFrame then return end
         self:CreateGui(_G.InspectFrame, sender)
         self:UpdateReport(obj.playerLevel, sender, _G.InspectFrame)
         self:ShowReport(_G.InspectFrame)
@@ -1448,15 +1457,19 @@ end
 function addon.tracker:INSPECT_READY(_, inspecteeGUID)
     if not addon.settings.profile.enableLevelingReportInspections then return end
 
+    if not inspecteeGUID or addon.IsSecretValue(inspecteeGUID) then return end
     if UnitInBattleground("player") ~= nil or not self.state.inspectionRequests[inspecteeGUID] then return end
+    self.state.inspectionRequests[inspecteeGUID] = nil
 
     local inspectedName = select(6, GetPlayerInfoByGUID(inspecteeGUID))
+    if not inspectedName then return end
     if self.state.otherReports[inspectedName] and self.state.otherReports[inspectedName].compileTime and GetServerTime() -
         self.state.otherReports[inspectedName].compileTime < 30 then
 
         addon.comms.PrettyDebug("Displaying cached data for %s from %.2f seconds ago", inspectedName,
                                 GetServerTime() - self.state.otherReports[inspectedName].compileTime)
 
+        if not _G.InspectFrame then return end
         self:CreateGui(_G.InspectFrame, inspectedName)
         self:UpdateReport(UnitLevel(inspectedName), inspectedName, _G.InspectFrame)
         self:ShowReport(_G.InspectFrame)

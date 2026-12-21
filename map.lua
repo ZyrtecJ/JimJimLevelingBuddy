@@ -75,6 +75,8 @@ af.text = af:CreateFontString(nil, "OVERLAY")
 af.text:SetJustifyH("CENTER")
 af.text:SetJustifyV("MIDDLE")
 af.text:SetPoint("TOP", af, "BOTTOM", 0, -5)
+af.text:SetWidth(220)
+af.text:SetWordWrap(true)
 af.orientation = 0
 af.distance = 0
 af.lowerbound = math.pi / 64 -- angle in radians
@@ -153,19 +155,34 @@ function addon.DrawArrow(self)
     if dist ~= self.distance then
         self.distance = dist
         local step = element.step
-        local title = step and (step.arrowtext or step.title or step.index and (L"Step "..step.index))
+        local resolvedTitle
         if element.title then
-            for RXP_ in string.gmatch(element.title, "RXP_[A-Z]+_") do
-                element.title = element.title:gsub(RXP_, addon.guideTextColors[RXP_] or
-                                                addon.guideTextColors.default["error"])
+            if element._resolvedTitleSrc ~= element.title then
+                local t = element.title
+                for RXP_ in string.gmatch(t, "RXP_[A-Z]+_") do
+                    t = t:gsub(RXP_, addon.guideTextColors[RXP_] or
+                                    addon.guideTextColors.default["error"])
+                end
+                element._resolvedTitleSrc = element.title
+                element._resolvedTitle = t
             end
-            --self.text:SetText(string.format("%s\n(%dyd)",element.title, dist))
-            self.text:SetText(string.format("%s\n(%dyd)",element.title, dist))
-        elseif title then
-            for RXP_ in string.gmatch(title, "RXP_[A-Z]+_") do
-                title = title:gsub(RXP_, addon.guideTextColors[RXP_] or addon.guideTextColors.default["error"])
+            resolvedTitle = element._resolvedTitle
+        else
+            local title = step and (step.arrowtext or step.title or step.index and (L"Step "..step.index))
+            if title then
+                if step and step._resolvedArrowTitleSrc ~= title then
+                    local t = title
+                    for RXP_ in string.gmatch(t, "RXP_[A-Z]+_") do
+                        t = t:gsub(RXP_, addon.guideTextColors[RXP_] or addon.guideTextColors.default["error"])
+                    end
+                    step._resolvedArrowTitleSrc = title
+                    step._resolvedArrowTitle = t
+                end
+                resolvedTitle = step and step._resolvedArrowTitle or title
             end
-            self.text:SetText(string.format("%s\n(%dyd)", title, dist))
+        end
+        if resolvedTitle then
+            self.text:SetText(string.format("%s\n(%dyd)", resolvedTitle, dist))
         else
             self.text:SetText(string.format("(%dyd)", dist))
         end
@@ -173,11 +190,14 @@ function addon.DrawArrow(self)
 
 end
 
+local MAX_TOOLTIP_LINES = 22
+
 local function PinOnEnter(self)
     if self:IsForbidden() or _G.GameTooltip:IsForbidden() then
         return
     end
     local pin = self.activeObject
+    if not pin then return end
     local showTooltip
     if self.lineData then
         showTooltip = pin.step and pin.step.showTooltip and pin.step.elements
@@ -195,51 +215,90 @@ local function PinOnEnter(self)
         end
     end
 
-    _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 0, 0)
+    local cx = self:GetCenter()
+    local uiW = UIParent and UIParent:GetWidth()
+    local anchor = (cx and uiW and cx > uiW * 0.55) and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+    _G.GameTooltip:SetOwner(self, anchor, 0, 0)
+    _G.GameTooltip:SetClampedToScreen(true)
     _G.GameTooltip:ClearLines()
     local lines = 0
-    local lastStep
+    local skippedLines = 0
+    local lastStepKey
+    local seenLines = {}
+    local mr = addon.colors.mapPins and addon.colors.mapPins[1] or 1
+    local mg = addon.colors.mapPins and addon.colors.mapPins[2] or 0.82
+    local mb = addon.colors.mapPins and addon.colors.mapPins[3] or 0
 
-    for _, element in pairs(pin.elements or showTooltip or {}) do
+    for _, element in ipairs(pin.elements or showTooltip or {}) do
         local parent = element.parent
         local text
         local step = element.step
-        local icon = step.icon or ""
+        local icon = (step and step.icon) or ""
         local debug = ""
         if addon.settings.profile.debug then
-            debug = format("%.3f,%.3f:",element.x or 0, element.y or 0)
+            debug = format("%.3f,%.3f:", element.x or 0, element.y or 0)
         end
-        icon = icon:gsub("(|T.-):%d+:%d+:","%1:0:0:")
+        icon = icon:gsub("(|T.-):%d+:%d+:", "%1:0:0:")
+        local title
         if parent and not parent.hideTooltip then
             local hiddentext = parent.hiddentext
             if hiddentext and hiddentext:len() < 8 then
                 hiddentext = false
             end
             text = parent.mapTooltip or parent.tooltipText or hiddentext or parent.text or ""
-            local title = step.mapTooltip or step.title or step.index and (L"Step " .. step.index) or step.tip and L"Tip"
-            if title and title ~= lastStep then
-                _G.GameTooltip:AddLine(addon.ReplaceNpcIds(icon..title),unpack(addon.colors.mapPins))
-                lastStep = title
-            end
-            _G.GameTooltip:AddLine(addon.ReplaceNpcIds(debug..text))
-            lines = lines + 1
+            title = step and (step.mapTooltip or step.title or step.index and (L"Step " .. step.index) or step.tip and L"Tip")
         elseif not parent and not element.hideTooltip then
-            local hiddentext = step.hiddentext
+            local hiddentext = step and step.hiddentext
             if hiddentext and hiddentext:len() < 8 then
                 hiddentext = false
             end
-            text = element.mapTooltip or element.tooltipText or hiddentext or step.text or ""
-            local title = step.mapTooltip or step.title or step.index and (L"Step " .. step.index) or step.tip and L"Tip"
-            if title and step ~= lastStep then
-                _G.GameTooltip:AddLine(addon.ReplaceNpcIds(icon..title),unpack(addon.colors.mapPins))
-                lastStep = title
+            text = element.mapTooltip or element.tooltipText or hiddentext or (step and step.text) or ""
+            title = step and (step.mapTooltip or step.title or step.index and (L"Step " .. step.index) or step.tip and L"Tip")
+        end
+
+        if text then
+            local stepKey = title or tostring(step or element)
+            if title and stepKey ~= lastStepKey then
+                if lines < MAX_TOOLTIP_LINES then
+                    _G.GameTooltip:AddLine(addon.ReplaceNpcIds(icon .. title), mr, mg, mb, true)
+                    lines = lines + 1
+                else
+                    skippedLines = skippedLines + 1
+                end
+                lastStepKey = stepKey
             end
-            _G.GameTooltip:AddLine(addon.ReplaceNpcIds(debug..text))
-            lines = lines + 1
+
+            local resolvedBody = addon.ReplaceNpcIds(text)
+            local firstLine = true
+            for rawLine in string.gmatch(resolvedBody, "[^\r\n]+") do
+                local trimmed = rawLine:match("^%s*(.-)%s*$")
+                if trimmed and trimmed ~= "" then
+                    local dedupeKey = stepKey .. "\0" .. trimmed
+                    if not seenLines[dedupeKey] then
+                        seenLines[dedupeKey] = true
+                        if lines < MAX_TOOLTIP_LINES then
+                            local debugPrefix = (firstLine and debug ~= "") and debug or ""
+                            _G.GameTooltip:AddLine(debugPrefix .. trimmed, nil, nil, nil, true)
+                            lines = lines + 1
+                        else
+                            skippedLines = skippedLines + 1
+                        end
+                        firstLine = false
+                    end
+                end
+            end
         end
     end
 
-    _G.GameTooltip:SetShown(lines > 0)
+    if skippedLines > 0 then
+        _G.GameTooltip:AddLine(string.format(L("... and %d more lines (see Guide Window)"), skippedLines), 0.7, 0.7, 0.7, true)
+    end
+
+    if lines > 0 then
+        _G.GameTooltip:Show()
+    else
+        _G.GameTooltip:Hide()
+    end
 end
 
 local function PinOnLeave(self)
@@ -259,7 +318,9 @@ local function PinOnLeave(self)
         end
     end
 
-    _G.GameTooltip:Hide()
+    if not _G.GameTooltip:GetOwner() or _G.GameTooltip:GetOwner() == self then
+        _G.GameTooltip:Hide()
+    end
 end
 
 -- The Frame Pool that will manage pins on the world and mini map
@@ -329,6 +390,7 @@ MapPinPool.creationFunc = function(framePool)
         local icon = step.icon and step.icon:match("(|T.-:%d.*|t)")
         local label = icon or element.label or step.index or "*"
         self.activeObject = pin
+        self:EnableMouse(true)
 
         local r = self.text:GetTextColor()
         if r ~= addon.colors.mapPins[1] then
@@ -347,7 +409,8 @@ MapPinPool.creationFunc = function(framePool)
 
         self.text:Show()
         if addon.settings.profile.mapCircle and not isMiniMapPin and not icon then
-            local size = math.max(self.text:GetWidth(), self.text:GetHeight()) + 8
+            self.text:SetFont(addon.font, step.active and 14 or 9, "OUTLINE")
+            local size = math.max(self.text:GetStringWidth(), self.text:GetStringHeight()) + 8
             self.inner:Show()
             if step.active then
                 self:SetAlpha(1)
@@ -356,10 +419,6 @@ MapPinPool.creationFunc = function(framePool)
                 self:SetBackdropColor(0.0, 0.0, 0.0,
                                    addon.settings.profile.worldMapPinBackgroundOpacity)
                 self.inner:SetBackdropColor(1, 1, 1, 1)
-                self.inner:SetWidth(size + 3)
-                self.inner:SetHeight(size + 3)
-
-                self.text:SetFont(addon.font, 14, "OUTLINE")
             else
                 self:SetBackdropColor(0.1, 0.1, 0.1,
                                    addon.settings.profile.worldMapPinBackgroundOpacity)
@@ -367,8 +426,6 @@ MapPinPool.creationFunc = function(framePool)
                 self:SetHeight(size)
 
                 self.inner:SetBackdropColor(0, 0, 0, 0)
-
-                self.text:SetFont(addon.font, 9, "OUTLINE")
             end
             self.inner:SetPoint("CENTER", self, 0, 0)
             self.inner:SetWidth(size)
@@ -450,7 +507,8 @@ MapPinPool.resetterFunc = function(framePool, frame)
     frame:SetHeight(0)
     frame:SetWidth(0)
     frame:Hide()
-    frame:EnableMouse(0)
+    frame:EnableMouse(false)
+    frame.activeObject = nil
     frame.currentPin = nil
 end
 
@@ -970,8 +1028,7 @@ local function addWorldMapLines()
         local height = canvas:GetHeight()
 
         if width == 0 or height == 0 then
-            WorldMapFrame:Show()
-            WorldMapFrame:Hide()
+            return
         end
     end
 
@@ -1028,7 +1085,6 @@ local function updateArrowData()
     local lowPrioWPs
     local loop = {}
     local isDeathSkip = IsDeathSkip()
-    local HBD = LibStub("HereBeDragons-2.0")
 
     local function ProcessWaypoint(element, lowPrio, isComplete)
         if element.hidden then
@@ -1133,9 +1189,12 @@ local function updateArrowData()
 
     for step in pairs(loop) do
         for _, element in ipairs(step.elements) do
-            if element.arrow and element.wpHash ~= element.wpHash and element.textOnly then
+            if element.arrow and not (af.element and element.wpHash == af.element.wpHash) and element.textOnly then
                 element.skip = false
-                JJLBCData.completedWaypoints[step.index or "tip"][element.wpHash] = false
+                local wpTable = JJLBCData.completedWaypoints[step.index or "tip"]
+                if wpTable then
+                    wpTable[element.wpHash] = false
+                end
             end
         end
     end
