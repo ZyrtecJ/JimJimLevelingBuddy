@@ -59,6 +59,28 @@ local function isUnlearnedProfession(el, step)
     return false
 end
 
+local function isCamping101Quest(el, step)
+    local text = (el and el.text) or ""
+    if text:find("Camping 101:", 1, true) then
+        return true
+    end
+    local title = (step and step.title) or ""
+    if title:find("Camping 101:", 1, true) then
+        return true
+    end
+    return false
+end
+
+local function hasUnmetXPReq(step, playerLevel)
+    if not (step and step.elements and playerLevel) then return false end
+    for _, el in ipairs(step.elements) do
+        if el.tag == "xp" and not el.reverseLogic and el.level and playerLevel < el.level then
+            return true
+        end
+    end
+    return false
+end
+
 local function parseLevelRange(guide)
     local name = (guide and (guide.displayname or guide.name)) or ""
     local lo, hi = name:match("(%d+)%s*%-%s*(%d+)")
@@ -249,17 +271,23 @@ function SmartStart:FindBestStep(guide)
     if not guide or not guide.steps or #guide.steps == 0 then return 1 end
 
     local snapshot = self:GetQuestLogSnapshot()
+    local playerLevel = UnitLevel("player") or (addon.player and addon.player.level) or 1
     local steps = guide.steps
     local bestStep = 1
 
     for i, step in ipairs(steps) do
-        if not step.hidewindow and step.elements then
+        if not step.hidewindow and step.elements and not hasUnmetXPReq(step, playerLevel) then
             local hasQuestGoal = false
             local allSatisfied = true
             for _, el in ipairs(step.elements) do
                 if el.questId and QUEST_TAGS[el.tag] and not el.textOnly and not el.skipIfMissing then
                     if isUnlearnedProfession(el, step) then
                         -- Skip unlearned Camping 101 profession quests
+                    elseif (el.tag == "complete" or el.tag == "finish" or el.tag == "turnin") and
+                        isCamping101Quest(el, step) and
+                        (snapshot.onQuest[el.questId] or isOnQuest(el.questId)) and
+                        not (snapshot.ready[el.questId] or isComplete(el.questId)) then
+                        -- Skip incomplete passive Camping 101 skill-up objectives
                     elseif (el.tag == "complete" or el.tag == "finish" or el.tag == "turnin") and
                         not isTurnedIn(el.questId) and
                         not (snapshot.onQuest[el.questId] or isOnQuest(el.questId)) and
@@ -445,6 +473,7 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     end
 
     local snapshot = self:GetQuestLogSnapshot()
+    local playerLevel = UnitLevel("player") or (addon.player and addon.player.level) or 1
     local steps = guide.steps
     local acceptAt = buildAcceptIndex(steps)
 
@@ -473,6 +502,8 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
             missingPassed = 0,
             satisfied = 0,
             unlearnedProf = 0,
+            passiveSkillObj = 0,
+            unmetXP = hasUnmetXPReq(step, playerLevel),
             hasQuestGoal = false,
         }
 
@@ -502,6 +533,8 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
                         if snapshot.onQuest[qid] or isOnQuest(qid) then
                             if snapshot.ready[qid] or isComplete(qid) then
                                 a.satisfied = a.satisfied + 1
+                            elseif isCamping101Quest(el, step) then
+                                a.passiveSkillObj = a.passiveSkillObj + 1
                             else
                                 a.activeObj = a.activeObj + 1
                                 a.objIds[qid] = true
@@ -518,11 +551,15 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
                         if snapshot.onQuest[qid] or isOnQuest(qid) then
                             if snapshot.ready[qid] or isComplete(qid) then
                                 a.readyTurnin = a.readyTurnin + 1
+                                a.turninIds[qid] = true
+                                a.questIds[qid] = true
+                            elseif isCamping101Quest(el, step) then
+                                a.passiveSkillObj = a.passiveSkillObj + 1
                             else
                                 a.pendingTurnin = a.pendingTurnin + 1
+                                a.turninIds[qid] = true
+                                a.questIds[qid] = true
                             end
-                            a.turninIds[qid] = true
-                            a.questIds[qid] = true
                         elseif acceptAt[qid] and acceptAt[qid] < i then
                             a.missingPassed = a.missingPassed + 1
                         else
@@ -561,25 +598,29 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     for i, a in ipairs(analyses) do
         local dPlayer = worldDist(HBD, pInst, px, py, a.instance, a.wx, a.wy)
         local onlyUnlearned = a.unlearnedProf > 0 and a.unaccepted == 0 and a.activeObj == 0 and
-                                  a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0
+                                  a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and
+                                  a.passiveSkillObj == 0
         local allDone = a.satisfied > 0 and a.unaccepted == 0 and a.activeObj == 0 and
                             a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and
-                            a.missingPassed == 0
+                            a.missingPassed == 0 and a.passiveSkillObj == 0
         local onlyMissingPassed = a.missingPassed > 0 and i <= highestFrontier and
                                       a.unaccepted == 0 and a.activeObj == 0 and
-                                      a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0
+                                      a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and
+                                      a.passiveSkillObj == 0
 
         if onlyUnlearned or allDone or onlyMissingPassed then
             used[i] = true
             doneSteps[#doneSteps + 1] = a.step
-        elseif a.readyTurnin > 0 and a.activeObj == 0 and dPlayer and dPlayer <= 120 then
-            -- Already standing right at the NPC to turn in a completed quest
+        elseif a.readyTurnin > 0 and a.pendingTurnin == 0 and a.activeObj == 0 and
+            a.passiveSkillObj == 0 and not a.unmetXP and dPlayer and dPlayer <= 120 then
+            -- Already standing right at the NPC to turn in a completed quest (with no incomplete turn-ins)
             used[i] = true
             phase1Entries[#phase1Entries + 1] = a
             for qid in pairs(a.acceptIds) do
                 plannedAcceptIds[qid] = true
             end
         elseif a.unaccepted > 0 and a.activeObj == 0 and a.pendingTurnin == 0 and a.readyTurnin == 0 and
+            a.missingPassed == 0 and a.passiveSkillObj == 0 and not a.unmetXP and
             dPlayer and dPlayer <= 350 then
             -- Local hub pickup before heading out to batch field objectives
             used[i] = true
@@ -593,10 +634,11 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     -- Pass 2: Active field objectives + in-field chain handoffs (turnin + immediate followup accept)
     for i, a in ipairs(analyses) do
         if not used[i] then
-            if a.activeObj > 0 then
+            if a.activeObj > 0 and not a.unmetXP then
                 used[i] = true
                 phase2Entries[#phase2Entries + 1] = a
-            elseif a.readyTurnin > 0 and a.unaccepted > 0 then
+            elseif a.readyTurnin > 0 and a.unaccepted > 0 and a.pendingTurnin == 0 and
+                a.passiveSkillObj == 0 and not a.unmetXP then
                 used[i] = true
                 phase2Entries[#phase2Entries + 1] = a
                 for qid in pairs(a.acceptIds) do
@@ -629,11 +671,24 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
         end
     end
 
-    -- Pass 3: Batched hub turn-in sweep (ready turn-ins + pending turn-ins with no active objectives)
+    -- Pass 3: Batched hub turn-in sweep (ready turn-ins + pending turn-ins tied to active/planned quests)
     for i, a in ipairs(analyses) do
-        if not used[i] and (a.readyTurnin > 0 or a.pendingTurnin > 0) and a.activeObj == 0 and (a.pendingObj or 0) == 0 then
-            used[i] = true
-            phase3Entries[#phase3Entries + 1] = a
+        if not used[i] and (a.readyTurnin > 0 or a.pendingTurnin > 0) and
+            a.activeObj == 0 and (a.pendingObj or 0) == 0 and
+            a.passiveSkillObj == 0 and not a.unmetXP then
+            local allowed = a.readyTurnin > 0
+            if not allowed then
+                for qid in pairs(a.turninIds) do
+                    if snapshot.onQuest[qid] or plannedAcceptIds[qid] or handoffUnlockStep[qid] then
+                        allowed = true
+                        break
+                    end
+                end
+            end
+            if allowed then
+                used[i] = true
+                phase3Entries[#phase3Entries + 1] = a
+            end
         end
     end
 
@@ -658,10 +713,71 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     local orderedPhase3, phase3Hubs =
         orderStepsByArea(phase3Entries, end2X, end2Y, end2Inst, HBD, 200, false)
 
+    -- Final dependency safety check: ensure no Phase 1 or Phase 2 step turns in a quest
+    -- whose objective step appears later in Phase 2.
+    local stepToAnalysis = {}
+    for _, a in ipairs(analyses) do
+        stepToAnalysis[a.step] = a
+    end
+    local lastPhase2ObjPos = {}
+    for idx, s in ipairs(orderedPhase2) do
+        local a = stepToAnalysis[s]
+        if a then
+            for qid in pairs(a.objIds) do
+                lastPhase2ObjPos[qid] = idx
+            end
+        end
+    end
+
+    local safePhase1 = {}
+    local safePhase2 = {}
+    local deferredTurnins = {}
+
+    for _, s in ipairs(orderedPhase1) do
+        local a = stepToAnalysis[s]
+        local defer = false
+        if a then
+            for qid in pairs(a.turninIds) do
+                if lastPhase2ObjPos[qid] then
+                    defer = true
+                    break
+                end
+            end
+        end
+        if defer then
+            deferredTurnins[#deferredTurnins + 1] = s
+        else
+            safePhase1[#safePhase1 + 1] = s
+        end
+    end
+
+    for idx, s in ipairs(orderedPhase2) do
+        local a = stepToAnalysis[s]
+        local defer = false
+        if a then
+            for qid in pairs(a.turninIds) do
+                local objPos = lastPhase2ObjPos[qid]
+                if objPos and objPos > idx then
+                    defer = true
+                    break
+                end
+            end
+        end
+        if defer then
+            deferredTurnins[#deferredTurnins + 1] = s
+        else
+            safePhase2[#safePhase2 + 1] = s
+        end
+    end
+
+    for _, s in ipairs(deferredTurnins) do
+        orderedPhase3[#orderedPhase3 + 1] = s
+    end
+
     local merged = {}
     for _, s in ipairs(doneSteps) do merged[#merged + 1] = s end
-    for _, s in ipairs(orderedPhase1) do merged[#merged + 1] = s end
-    for _, s in ipairs(orderedPhase2) do merged[#merged + 1] = s end
+    for _, s in ipairs(safePhase1) do merged[#merged + 1] = s end
+    for _, s in ipairs(safePhase2) do merged[#merged + 1] = s end
     for _, s in ipairs(orderedPhase3) do merged[#merged + 1] = s end
     for _, s in ipairs(phase4Steps) do merged[#merged + 1] = s end
 
@@ -678,7 +794,7 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     local startStep = math.max(1, math.min(#doneSteps + 1, #merged))
     local summary = {
         matchedQuests = matchedActiveCount,
-        pickupSteps = #orderedPhase1,
+        pickupSteps = #safePhase1,
         fieldAreas = phase2Areas,
         turninHubs = phase3Hubs,
     }

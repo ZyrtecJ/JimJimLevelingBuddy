@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.4 (2026-12-21)
+
+- Fixed `SmartStart` route ordering so hub turn-in steps containing incomplete active quests (e.g., turning in `Frostmane Hold` / `Operation Recombobulation` at Kharanos) can no longer jump ahead of their field objective steps.
+- Deferred level-gated `.xp` steps (e.g., `Reach level 10`), unrelated future turn-ins not tied to active or planned quests, and incomplete passive `Camping 101:` skill-up quests (while keeping completed `Camping 101` turn-ins active) out of early routing phases and `FindBestStep`.
+- Added a final dependency safety check in `OptimizeRouteForQuestLog` guaranteeing no Phase 1 or Phase 2 step precedes a later Phase 2 objective step for a quest it turns in.
+
 ## v1.0.3 (2026-12-20)
 
 - Improved WoW Forever (`16001`) Quest Log detection: added `C_QuestLog.GetQuestObjectives` objective reading, `GetLogIndexForQuestID` fallback in `IsOnQuest`, objective-completion fallback in `IsQuestComplete`, `C_QuestLog.ExpandHeader` fallback in `ExpandQuestHeaders`, and `QUEST_LOG_UPDATE` / `UNIT_QUEST_LOG_CHANGED` events on `.accept`.
