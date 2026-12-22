@@ -378,6 +378,97 @@ local IsTurnedIn = C_QuestLog.IsQuestFlaggedCompleted or
                     _G.IsQuestFlaggedCompleted or
                         function(id) return _G.GetQuestsCompleted()[id] end
 
+addon._runtimeRepeatableQuests = addon._runtimeRepeatableQuests or {}
+
+-- Quests that should be allowed ONCE (first-time completion) and ignored on repeats.
+-- Optional supersededBy lists quest IDs that prove this first-time turn-in is already done.
+local REPEATABLE_FIRST_TIME_QUESTS = {
+    [403] = { supersededBy = {310, 311} },   -- Guarded Thunderbrew Barrel
+    [308] = { supersededBy = {310, 311} },   -- Distracting Jarven
+    [1191] = { supersededBy = {1118, 1119} }, -- Zamek's Distraction
+    [1878] = true, -- Water Pouch Bounty
+    [2741] = true, -- The Super Egg-O-Matic
+    [3804] = true, -- Morrowgrain to Thunder Bluff
+    [5402] = true, -- Minion's Scourgestones
+    [5403] = true, -- Invader's Scourgestones
+    [5509] = true, -- Invader's Scourgestones
+    [5510] = true, -- Minion's Scourgestones
+    [5887] = true, -- Salve via Hunting
+    [8467] = true, -- Feathers for Nafien
+    [8469] = true, -- Beads for Salfa
+}
+
+-- Purely repeatable utility/replacement quests that should always be ignored
+local PURE_REPEATABLE_IGNORE_QUESTS = {
+    [972] = true,   -- Water Sapta replacement
+    [1462] = true,  -- Earth Sapta replacement
+    [1463] = true,  -- Earth Sapta replacement
+    [1464] = true,  -- Fire Sapta replacement
+    [94472] = true, -- Earth Sapta replacement (Forever)
+    [94473] = true, -- Fire Sapta replacement (Forever)
+}
+
+local function isSupersededRepeatable(id)
+    local entry = REPEATABLE_FIRST_TIME_QUESTS[id]
+    if type(entry) ~= "table" or not entry.supersededBy then return false end
+    for _, sid in ipairs(entry.supersededBy) do
+        if IsTurnedIn(sid) or
+            (JJLBCData and JJLBCData.turnedInQuests and JJLBCData.turnedInQuests[sid]) or
+            (C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(sid)) then
+            return true
+        end
+    end
+    return false
+end
+
+function addon.MarkQuestTurnedIn(id)
+    if not (id and JJLBCData) then return end
+    JJLBCData.turnedInQuests = JJLBCData.turnedInQuests or {}
+    JJLBCData.turnedInQuests[id] = true
+end
+
+function addon.MarkRepeatableQuest(id)
+    if not id then return end
+    addon._runtimeRepeatableQuests[id] = true
+end
+
+function addon.IsRepeatableQuest(id)
+    if not id then return false end
+    if REPEATABLE_FIRST_TIME_QUESTS[id] or PURE_REPEATABLE_IGNORE_QUESTS[id] or
+        addon._runtimeRepeatableQuests[id] then
+        return true
+    end
+    if C_QuestLog and C_QuestLog.IsRepeatableQuest and C_QuestLog.IsRepeatableQuest(id) then
+        return true
+    end
+    if addon.questieDB and type(addon.questieDB.GetQuest) == "function" then
+        local ok, q = pcall(addon.questieDB.GetQuest, addon.questieDB, id)
+        if ok and q and (q.IsRepeatable or (q.specialFlags and bit and bit.band(q.specialFlags, 1) ~= 0)) then
+            return true
+        end
+    end
+    return false
+end
+
+function addon.HasCompletedQuestOnce(id)
+    if not id then return false end
+    if IsTurnedIn(id) then return true end
+    if JJLBCData and JJLBCData.turnedInQuests and JJLBCData.turnedInQuests[id] then
+        return true
+    end
+    if isSupersededRepeatable(id) then return true end
+    return false
+end
+
+function addon.ShouldIgnoreRepeatableQuest(id, inGuide)
+    if not id then return false end
+    if PURE_REPEATABLE_IGNORE_QUESTS[id] then return true end
+    if not addon.IsRepeatableQuest(id) then return false end
+    if addon.HasCompletedQuestOnce(id) then return true end
+    if inGuide or REPEATABLE_FIRST_TIME_QUESTS[id] then return false end
+    return true
+end
+
 local IsQuestTurnedIn = function(id,accountWide)
     if not id then return end
 
@@ -387,7 +478,9 @@ local IsQuestTurnedIn = function(id,accountWide)
         turnedIn = C_QuestLog.IsQuestFlaggedCompletedOnAccount(id)
         addon.comms.PrettyDebug("CompletedOnAccount(%d) = %s", id, tostring(turnedIn))
     else
-        turnedIn = IsTurnedIn(id)
+        turnedIn = IsTurnedIn(id) or
+                       (JJLBCData and JJLBCData.turnedInQuests and JJLBCData.turnedInQuests[id]) or
+                       isSupersededRepeatable(id)
     end
 
     if addon.settings.profile.debug and next(addon.ImportQuestTurnInList)
@@ -513,6 +606,9 @@ function addon.ShouldAutoSkipMissingQuest(element, step)
     if not (element and element.questId and step) then return false end
     local id = element.questId
     if IsOnQuest(id) or IsQuestTurnedIn(id) then return false end
+    if addon.ShouldIgnoreRepeatableQuest and addon.ShouldIgnoreRepeatableQuest(id, true) then
+        return true, "repeatable"
+    end
     if addon.IsUnlearnedProfessionQuest(element, step) then
         return true, "profession"
     end
@@ -1616,6 +1712,9 @@ function addon.functions.turnin(self, ...)
         local completed = element.completed
 
         if questId == id then -- repeatable quests
+            if addon.MarkQuestTurnedIn then
+                addon.MarkQuestTurnedIn(id)
+            end
             if element.timer then
                 addon.StartTimer(element.timer,element.timerText)
             end

@@ -59,6 +59,13 @@ local function isUnlearnedProfession(el, step)
     return false
 end
 
+local function isIgnoredRepeatable(id, inGuide)
+    if addon.ShouldIgnoreRepeatableQuest then
+        return addon.ShouldIgnoreRepeatableQuest(id, inGuide)
+    end
+    return false
+end
+
 local function isCamping101Quest(el, step)
     local text = (el and el.text) or ""
     if text:find("Camping 101:", 1, true) then
@@ -117,6 +124,10 @@ function SmartStart:GetQuestLogSnapshot()
 
     local function recordQuest(qid)
         if not qid or qid <= 0 or snapshot.onQuest[qid] then return end
+        if addon.ShouldIgnoreRepeatableQuest and addon.ShouldIgnoreRepeatableQuest(qid, false) and
+            addon.HasCompletedQuestOnce and addon.HasCompletedQuestOnce(qid) then
+            return
+        end
         snapshot.onQuest[qid] = true
         snapshot.activeCount = snapshot.activeCount + 1
         if isComplete(qid) then
@@ -283,6 +294,8 @@ function SmartStart:FindBestStep(guide)
                 if el.questId and QUEST_TAGS[el.tag] and not el.textOnly and not el.skipIfMissing then
                     if isUnlearnedProfession(el, step) then
                         -- Skip unlearned Camping 101 profession quests
+                    elseif isIgnoredRepeatable(el.questId, true) then
+                        -- Skip pure or already-completed repeatable quests
                     elseif (el.tag == "complete" or el.tag == "finish" or el.tag == "turnin") and
                         isCamping101Quest(el, step) and
                         (snapshot.onQuest[el.questId] or isOnQuest(el.questId)) and
@@ -796,6 +809,8 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
                     end
 
                     if isUnlearnedProfession(el, step) then
+                        a.unlearnedProf = a.unlearnedProf + 1
+                    elseif isIgnoredRepeatable(qid, true) then
                         a.unlearnedProf = a.unlearnedProf + 1
                     elseif isTurnedIn(qid) then
                         a.satisfied = a.satisfied + 1

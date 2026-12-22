@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.6 (2026-12-21)
+
+- Added repeatable-quest filtering (`IsRepeatableQuest`, `HasCompletedQuestOnce`, `ShouldIgnoreRepeatableQuest`, `MarkQuestTurnedIn`, `MarkRepeatableQuest`) with per-character persistence in `JJLBCData.turnedInQuests`.
+- Repeatable quests are now ignored everywhere (auto-accept, auto-turn-in, guide tracking, `FindBestStep`, and `SmartStart` routing) **except** on their first-time completion for guide-directed or first-time-then-repeatable quests (such as Thunderbrew's `Guarded Thunderbrew Barrel` `403` / `Distracting Jarven` `308`, `Zamek's Distraction` `1191`, `Water Pouch Bounty` `1878`, Scourgestones, etc.).
+- Added `supersededBy` completion detection so `403` and `308` automatically count as turned in once `Bitter Rivals` (`310`) or `Return to Marleth` (`311`) is completed or active, and pure replacement repeatable quests (such as Shaman replacement Saptas) are always skipped.
+- Guarded `GOSSIP_SHOW`, `QUEST_GREETING`, `QUEST_PROGRESS`, `QUEST_DETAIL`, `QUEST_COMPLETE`, `QuestAutoAccept`, and `GetStepQuestReward` against repeatedly interacting with repeatables.
+
 ## v1.0.5 (2026-12-21)
 
 - Replaced `SmartStart`'s rigid global phases (all objectives before all turn-ins) with a unified dependency-aware **Giant-Circle zone-loop router** (`orderZoneLoop`): completed turn-ins and handoff hubs are now visited smoothly on the way around a zone instead of being delayed behind distant hubs, while keeping area-by-area multi-quest objective clustering intact.

@@ -268,6 +268,10 @@ function addon.QuestAutoAccept(titleOrId)
     local element = addon.questAccept[titleOrId]
 
     if not element or (element.questId and addon.disabledQuests[element.questId]) then return end
+    local qid = (element and element.questId) or (type(titleOrId) == "number" and titleOrId or nil)
+    if qid and addon.ShouldIgnoreRepeatableQuest and addon.ShouldIgnoreRepeatableQuest(qid, element ~= nil) then
+        return
+    end
     local step = element.step
     if step.active or step.index > 1 and addon.currentGuide.steps[step.index - 1].active then
         addon:SendEvent("RXP_QUEST_ACCEPT",element.questId)
@@ -283,6 +287,9 @@ function addon.GetStepQuestReward(titleOrId)
 
     local element = addon.questTurnIn[titleOrId]
     if not element then return 0 end
+    if element.questId and addon.ShouldIgnoreRepeatableQuest and addon.ShouldIgnoreRepeatableQuest(element.questId, true) then
+        return 0
+    end
     if not addon.settings.profile.enableQuestRewardAutomation then return 0,element end
 
     return (element.reward >= 0 and element.reward or 0), element
@@ -978,6 +985,17 @@ local function handleQuestComplete()
     local id = GetQuestID()
     if not id or id < 0 or addon.questTurnIn[id] == false or addon.disabledQuests[id] then return end
 
+    local isRep = (QuestIsDaily and QuestIsDaily()) or (QuestIsWeekly and QuestIsWeekly()) or
+                      (addon.IsRepeatableQuest and addon.IsRepeatableQuest(id))
+    if isRep then
+        if addon.MarkRepeatableQuest then
+            addon.MarkRepeatableQuest(id)
+        end
+        if addon.ShouldIgnoreRepeatableQuest and addon.ShouldIgnoreRepeatableQuest(id, addon.questTurnIn[id] ~= nil) then
+            return
+        end
+    end
+
     local numChoices = GetNumQuestChoices()
 
     -- Automatically complete quests with no user choice
@@ -1126,6 +1144,15 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
             return
         end
     end
+    local function isQuestInfoRepeatable(info, qid)
+        local rep = info and (info.isRepeatable or
+                        (Enum and Enum.QuestFrequency and info.frequency and info.frequency ~= Enum.QuestFrequency.Default))
+        if rep and type(qid) == "number" and addon.MarkRepeatableQuest then
+            addon.MarkRepeatableQuest(qid)
+        end
+        return rep or (type(qid) == "number" and addon.IsRepeatableQuest and addon.IsRepeatableQuest(qid)) or false
+    end
+
     --print(event)
     if event == "GOSSIP_SHOW" then
         local nActive = GossipGetNumActiveQuests()
@@ -1140,11 +1167,17 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
             for i = 1, nActive do
                 local title, isComplete
                 local reward,isAutoTurnIn
+                local skipRepeatable
                 if type(quests) == "table" then
                     title = quests[i].questID
                     isComplete = quests[i].isComplete
                     reward,isAutoTurnIn = addon.GetStepQuestReward(title)
-                    if not (isComplete or missingTurnIn) and isAutoTurnIn then
+                    if isQuestInfoRepeatable(quests[i], title) and
+                        addon.ShouldIgnoreRepeatableQuest and
+                        addon.ShouldIgnoreRepeatableQuest(title, isAutoTurnIn ~= nil) then
+                        skipRepeatable = true
+                    end
+                    if not skipRepeatable and not (isComplete or missingTurnIn) and isAutoTurnIn then
                         local objectives = addon.GetQuestObjectives(title)
                         missingTurnIn = objectives and objectives[1].generated and
                                             (selectActiveByQuestID and title or i)
@@ -1155,7 +1188,7 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
                     reward,isAutoTurnIn = addon.GetStepQuestReward(title)
                 end
 
-                if isComplete and isAutoTurnIn then
+                if not skipRepeatable and isComplete and isAutoTurnIn then
                     return GossipSelectActiveQuest(
                             selectActiveByQuestID and title or i)
                 end
@@ -1166,8 +1199,11 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
             availableQuests = C_GossipInfo.GetAvailableQuests()
             selectAvailableByQuestID = true
         end
+        local singleAvail = availableQuests and availableQuests[1]
+        local singleIsRep = singleAvail and isQuestInfoRepeatable(singleAvail, singleAvail.questID)
         if not selectAvailableByQuestID and GossipGetNumOptions() == 0
-                                 and nAvailable == 1 and nActive == 0 then
+                                 and nAvailable == 1 and nActive == 0 and
+                                 (not singleIsRep or addon.QuestAutoAccept(singleAvail and singleAvail.questID)) then
             return GossipSelectAvailableQuest(
                        selectAvailableByQuestID and availableQuests[1] and
                            availableQuests[1].questID or 1)
@@ -1175,12 +1211,18 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
             local t = type(availableQuests) == "table"
             for i = 1, nAvailable do
                 local quest
+                local skipRepeatable
                 if t then
                     quest = availableQuests[i].questID
+                    if isQuestInfoRepeatable(availableQuests[i], quest) and
+                        addon.ShouldIgnoreRepeatableQuest and
+                        addon.ShouldIgnoreRepeatableQuest(quest, addon.questAccept[quest] ~= nil) then
+                        skipRepeatable = true
+                    end
                 else
                     quest = select(i * 7 - 6, GossipGetAvailableQuests())
                 end
-                if addon.QuestAutoAccept(quest) and not disabled then
+                if not skipRepeatable and addon.QuestAutoAccept(quest) and not disabled then
                     return GossipSelectAvailableQuest(
                                selectAvailableByQuestID and quest or i)
                 end
@@ -1197,6 +1239,16 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
         handleQuestComplete()
     elseif event == "QUEST_PROGRESS" then
         local id = GetQuestID()
+        local isRep = (QuestIsDaily and QuestIsDaily()) or (QuestIsWeekly and QuestIsWeekly()) or
+                          (id and addon.IsRepeatableQuest and addon.IsRepeatableQuest(id))
+        if isRep then
+            if id and addon.MarkRepeatableQuest then
+                addon.MarkRepeatableQuest(id)
+            end
+            if addon.ShouldIgnoreRepeatableQuest and addon.ShouldIgnoreRepeatableQuest(id, addon.questTurnIn[id] ~= nil) then
+                return
+            end
+        end
         if id and addon.disabledQuests[id] then
             return
         elseif IsQuestCompletable() then
@@ -1210,6 +1262,16 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
         -- questProgressTimer = GetTime()
     elseif event == "QUEST_DETAIL" then
         local id = GetQuestID()
+        local isRep = (QuestIsDaily and QuestIsDaily()) or (QuestIsWeekly and QuestIsWeekly()) or
+                          (id and addon.IsRepeatableQuest and addon.IsRepeatableQuest(id))
+        if isRep then
+            if id and addon.MarkRepeatableQuest then
+                addon.MarkRepeatableQuest(id)
+            end
+            if addon.ShouldIgnoreRepeatableQuest and addon.ShouldIgnoreRepeatableQuest(id, addon.questAccept[id] ~= nil) then
+                return
+            end
+        end
         if id and addon.disabledQuests[id] then
             return
         elseif addon.QuestAutoAccept(id) then
@@ -1238,7 +1300,14 @@ function addon:QuestAutomation(event, arg1, arg2, arg3)
         end
 
         if GossipGetNumOptions() == 0 and nAvailable == 1 and nActive == 0 then
-            SelectAvailableQuest(1)
+            local isRepSingle = false
+            if _G.GetAvailableQuestInfo then
+                local _, freq, isRep = _G.GetAvailableQuestInfo(1)
+                isRepSingle = isRep or (freq and freq > 1)
+            end
+            if not isRepSingle or addon.QuestAutoAccept(GetAvailableTitle(1)) then
+                SelectAvailableQuest(1)
+            end
         else
             for i = 1, nAvailable do
                 title, isComplete = GetAvailableTitle(i)
@@ -1527,6 +1596,7 @@ function addon:OnInitialize()
     JJLBData.maxLoadTime = JJLBData.maxLoadTime or 4000
     JJLBCData = JJLBCData or {}
     JJLBCData.exploredZones = JJLBCData.exploredZones or {}
+    JJLBCData.turnedInQuests = JJLBCData.turnedInQuests or {}
 
     local realm = _G.GetRealmName()
     JJLBData.realmData = JJLBData.realmData or {}
@@ -1906,6 +1976,12 @@ end
 function addon:QUEST_TURNED_IN(_, questId, xpReward)
     -- scryer/aldor quest
     addon.recentTurnIn[questId] = GetTime()
+    if addon.MarkQuestTurnedIn then
+        addon.MarkQuestTurnedIn(questId)
+    elseif questId and JJLBCData then
+        JJLBCData.turnedInQuests = JJLBCData.turnedInQuests or {}
+        JJLBCData.turnedInQuests[questId] = true
+    end
     if questId == 10551 or questId == 10552 then
         local mapId = addon.GetMapId('Shattrath City')
         for _, point in pairs(addon.activeWaypoints) do
