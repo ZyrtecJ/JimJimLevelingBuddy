@@ -314,11 +314,34 @@ function SmartStart:FindBestStep(guide)
     return bestStep
 end
 
--- Cluster step entries geographically and greedily order nearest-next area.
--- Inside each cluster, steps retain their original guide order.
-local function orderStepsByArea(entries, startX, startY, startInst, HBD, clusterRadius, weightMultiQuest, prereqStepMap)
+-- Cluster steps into typed, dependency-safe objective areas and turn-in/pickup hubs,
+-- order them into a smooth "Giant Circle" zone loop that turns in ready quests on the way,
+-- and refine with dependency-respecting Or-opt-1 and 2-opt passes.
+local function orderZoneLoop(entries, startX, startY, startInst, HBD, hardPrereqs, softPrereqs, endAnchor)
     if #entries == 0 then
-        return {}, 0, startX, startY, startInst
+        return {}, 0, 0
+    end
+
+    hardPrereqs = hardPrereqs or {}
+    softPrereqs = softPrereqs or {}
+
+    local function hasDirectEdge(idxA, idxB)
+        return (hardPrereqs[idxB] and hardPrereqs[idxB][idxA]) or
+                   (hardPrereqs[idxA] and hardPrereqs[idxA][idxB]) or
+                   (softPrereqs[idxB] and softPrereqs[idxB][idxA]) or
+                   (softPrereqs[idxA] and softPrereqs[idxA][idxB]) or false
+    end
+
+    local function hardPrereqKeyFor(origIdx)
+        local reqs = hardPrereqs[origIdx]
+        if not reqs then return "" end
+        local keys = {}
+        for k in pairs(reqs) do
+            keys[#keys + 1] = k
+        end
+        if #keys == 0 then return "" end
+        table.sort(keys)
+        return table.concat(keys, ",")
     end
 
     local clusters = {}
@@ -326,14 +349,27 @@ local function orderStepsByArea(entries, startX, startY, startInst, HBD, cluster
     local stepToCluster = {}
 
     for _, entry in ipairs(entries) do
+        local isObj = (entry.activeObj > 0 or (entry.pendingObj or 0) > 0)
         if entry.wx and entry.wy and entry.instance then
+            local radius = isObj and 260 or 180
+            local prereqKey = isObj and "" or hardPrereqKeyFor(entry.origIndex)
             local targetCluster
             for _, c in ipairs(clusters) do
-                if c.instance == entry.instance then
+                if c.instance == entry.instance and c.isObj == isObj and
+                    (isObj or c.hardPrereqKey == prereqKey) then
                     local d = worldDist(HBD, c.instance, c.cx, c.cy, entry.instance, entry.wx, entry.wy)
-                    if d and d <= clusterRadius then
-                        targetCluster = c
-                        break
+                    if d and d <= radius then
+                        local conflict = false
+                        for _, m in ipairs(c.entries) do
+                            if hasDirectEdge(entry.origIndex, m.origIndex) then
+                                conflict = true
+                                break
+                            end
+                        end
+                        if not conflict then
+                            targetCluster = c
+                            break
+                        end
                     end
                 end
             end
@@ -341,6 +377,8 @@ local function orderStepsByArea(entries, startX, startY, startInst, HBD, cluster
                 targetCluster = {
                     id = #clusters + 1,
                     instance = entry.instance,
+                    isObj = isObj,
+                    hardPrereqKey = prereqKey,
                     sumX = 0,
                     sumY = 0,
                     cx = entry.wx,
@@ -348,6 +386,10 @@ local function orderStepsByArea(entries, startX, startY, startInst, HBD, cluster
                     entries = {},
                     questSet = {},
                     questCount = 0,
+                    minOrigIndex = entry.origIndex,
+                    hasReadyTurnin = false,
+                    hasPendingTurnin = false,
+                    hasUnaccepted = false,
                 }
                 clusters[#clusters + 1] = targetCluster
             end
@@ -356,6 +398,12 @@ local function orderStepsByArea(entries, startX, startY, startInst, HBD, cluster
             targetCluster.sumY = targetCluster.sumY + entry.wy
             targetCluster.cx = targetCluster.sumX / #targetCluster.entries
             targetCluster.cy = targetCluster.sumY / #targetCluster.entries
+            if entry.origIndex < targetCluster.minOrigIndex then
+                targetCluster.minOrigIndex = entry.origIndex
+            end
+            if entry.readyTurnin > 0 then targetCluster.hasReadyTurnin = true end
+            if entry.pendingTurnin > 0 then targetCluster.hasPendingTurnin = true end
+            if entry.unaccepted > 0 then targetCluster.hasUnaccepted = true end
             stepToCluster[entry.origIndex] = targetCluster.id
 
             for qid in pairs(entry.questIds) do
@@ -369,63 +417,169 @@ local function orderStepsByArea(entries, startX, startY, startInst, HBD, cluster
         end
     end
 
-    -- Translate step-level prerequisites to cluster-level prerequisites
-    local clusterPrereqs = {}
-    if prereqStepMap then
-        for _, c in ipairs(clusters) do
-            for _, e in ipairs(c.entries) do
-                local prereqStep = prereqStepMap[e.origIndex]
-                local prereqCid = prereqStep and stepToCluster[prereqStep]
-                if prereqCid and prereqCid ~= c.id then
-                    clusterPrereqs[c.id] = clusterPrereqs[c.id] or {}
-                    clusterPrereqs[c.id][prereqCid] = true
+    -- Translate step-level hard prerequisites to cluster-level edges
+    local clusterHardReqs = {}
+    local clusterSoftReqs = {}
+
+    for _, c in ipairs(clusters) do
+        for _, e in ipairs(c.entries) do
+            local reqs = hardPrereqs[e.origIndex]
+            if reqs then
+                for reqStep in pairs(reqs) do
+                    local reqCid = stepToCluster[reqStep]
+                    if reqCid and reqCid ~= c.id then
+                        clusterHardReqs[c.id] = clusterHardReqs[c.id] or {}
+                        clusterHardReqs[c.id][reqCid] = true
+                    end
+                end
+            end
+        end
+    end
+
+    -- Check if targetCid is reachable from startCid via existing prerequisite edges
+    -- (i.e. startCid already depends directly or transitively on targetCid).
+    local function canReach(startCid, targetCid)
+        local seen = {}
+        local stack = { startCid }
+        while #stack > 0 do
+            local cur = stack[#stack]
+            stack[#stack] = nil
+            if cur == targetCid then return true end
+            if not seen[cur] then
+                seen[cur] = true
+                local h = clusterHardReqs[cur]
+                if h then
+                    for req in pairs(h) do
+                        if not seen[req] then stack[#stack + 1] = req end
+                    end
+                end
+                local s = clusterSoftReqs[cur]
+                if s then
+                    for req in pairs(s) do
+                        if not seen[req] then stack[#stack + 1] = req end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    -- Translate soft prerequisites, dropping any edge that duplicates a hard edge or creates a cycle
+    for _, c in ipairs(clusters) do
+        for _, e in ipairs(c.entries) do
+            local reqs = softPrereqs[e.origIndex]
+            if reqs then
+                for reqStep in pairs(reqs) do
+                    local reqCid = stepToCluster[reqStep]
+                    if reqCid and reqCid ~= c.id and
+                        not (clusterHardReqs[c.id] and clusterHardReqs[c.id][reqCid]) and
+                        not (clusterSoftReqs[c.id] and clusterSoftReqs[c.id][reqCid]) then
+                        if not canReach(reqCid, c.id) then
+                            clusterSoftReqs[c.id] = clusterSoftReqs[c.id] or {}
+                            clusterSoftReqs[c.id][reqCid] = true
+                        end
+                    end
                 end
             end
         end
     end
 
     local visited = {}
-    local ordered = {}
+    local order = {}
     local curX, curY, curInst = startX, startY, startInst
+    local dirX, dirY
     local remaining = #clusters
 
-    local function prereqsMet(cid)
-        local reqs = clusterPrereqs[cid]
-        if not reqs then return true end
-        for reqId in pairs(reqs) do
+    local function reqsMet(reqMap)
+        if not reqMap then return true end
+        for reqId in pairs(reqMap) do
             if not visited[reqId] then return false end
         end
         return true
     end
 
+    local function scoreCluster(c)
+        local d = worldDist(HBD, curInst, curX, curY, c.instance, c.cx, c.cy)
+        if not d then
+            return 1e9 + c.minOrigIndex
+        end
+
+        local score
+        if d <= 220 then
+            score = d * 0.5
+            if not c.isObj and c.hasUnaccepted then
+                score = score - 40 -- grab nearby follow-ups before leaving town
+            elseif c.isObj then
+                score = score - 20 -- finish nearby area objectives
+            end
+        else
+            score = d
+            if c.isObj and c.questCount > 1 then
+                score = score / (1 + 0.12 * math.min(c.questCount - 1, 5))
+            end
+            if not c.isObj and c.hasReadyTurnin and c.hasUnaccepted then
+                score = score * 0.82 -- stop at handoff hubs on the way
+            elseif not c.isObj and (c.hasReadyTurnin or c.hasPendingTurnin) and d <= 600 then
+                score = score * 0.90 -- turn in nearby completed quests without big detours
+            end
+            if dirX and dirY and d > 1 and curInst == c.instance and curX and curY then
+                local vx, vy = c.cx - curX, c.cy - curY
+                local len = math.sqrt(vx * vx + vy * vy)
+                if len > 1e-6 then
+                    local ux, uy = vx / len, vy / len
+                    local cosTheta = dirX * ux + dirY * uy
+                    if cosTheta < -0.25 then
+                        score = score * (1 + 0.30 * (-cosTheta)) -- penalize U-turns
+                    elseif cosTheta > 0.25 then
+                        score = score * 0.94 -- reward smooth forward circle
+                    end
+                end
+            end
+            if endAnchor and endAnchor.instance == c.instance then
+                local dEnd = worldDist(HBD, c.instance, c.cx, c.cy, endAnchor.instance, endAnchor.wx, endAnchor.wy)
+                if dEnd then
+                    score = score - 0.22 * dEnd -- save stops near the next chapter phase for the end
+                end
+            end
+        end
+
+        return score
+    end
+
     while remaining > 0 do
         local bestIdx, bestScore
-        -- First pass: respect prerequisite clusters
+        -- Prefer clusters satisfying both hard and soft prerequisites
         for i, c in ipairs(clusters) do
-            if not visited[i] and prereqsMet(i) then
-                local d = worldDist(HBD, curInst, curX, curY, c.instance, c.cx, c.cy)
-                local score
-                if d then
-                    score = weightMultiQuest and (d / (1 + 0.15 * math.min(math.max(c.questCount - 1, 0), 5))) or d
-                else
-                    -- Different continent or missing player pos: preserve original order with high fallback score
-                    score = 1e9 + i
-                end
-                if not bestScore or score < bestScore then
-                    bestScore = score
+            if not visited[i] and reqsMet(clusterHardReqs[i]) and reqsMet(clusterSoftReqs[i]) then
+                local s = scoreCluster(c)
+                if not bestScore or s < bestScore then
+                    bestScore = s
                     bestIdx = i
                 end
             end
         end
 
-        -- Failsafe: if a prerequisite cycle blocks all unvisited clusters, relax prereqs
+        -- Fallback 1: relax soft prerequisites
+        if not bestIdx then
+            for i, c in ipairs(clusters) do
+                if not visited[i] and reqsMet(clusterHardReqs[i]) then
+                    local s = scoreCluster(c)
+                    if not bestScore or s < bestScore then
+                        bestScore = s
+                        bestIdx = i
+                    end
+                end
+            end
+        end
+
+        -- Fallback 2: relax hard prerequisites (cycle failsafe)
         if not bestIdx then
             for i, c in ipairs(clusters) do
                 if not visited[i] then
                     local d = worldDist(HBD, curInst, curX, curY, c.instance, c.cx, c.cy)
-                    local score = d or (1e9 + i)
-                    if not bestScore or score < bestScore then
-                        bestScore = score
+                    local s = d or (1e9 + c.minOrigIndex)
+                    if not bestScore or s < bestScore then
+                        bestScore = s
                         bestIdx = i
                     end
                 end
@@ -437,22 +591,146 @@ local function orderStepsByArea(entries, startX, startY, startInst, HBD, cluster
         remaining = remaining - 1
 
         local chosen = clusters[bestIdx]
-        table.sort(chosen.entries, function(a, b) return a.origIndex < b.origIndex end)
-        for _, e in ipairs(chosen.entries) do
-            ordered[#ordered + 1] = e.step
+        order[#order + 1] = chosen
+
+        if curInst == chosen.instance and curX and curY then
+            local vx, vy = chosen.cx - curX, chosen.cy - curY
+            local len = math.sqrt(vx * vx + vy * vy)
+            if len > 50 then
+                dirX, dirY = vx / len, vy / len
+            end
+        else
+            dirX, dirY = nil, nil
         end
         curX, curY, curInst = chosen.cx, chosen.cy, chosen.instance
     end
 
+    -- Dependency-respecting Or-opt-1 + 2-opt refinement pass
+    if #order >= 3 and #order <= 40 and startX and startY and startInst then
+        local function isValidOrder(seq)
+            local pos = {}
+            for idx, c in ipairs(seq) do
+                pos[c.id] = idx
+            end
+            for idx, c in ipairs(seq) do
+                local h = clusterHardReqs[c.id]
+                if h then
+                    for reqId in pairs(h) do
+                        local p = pos[reqId]
+                        if p and p >= idx then return false end
+                    end
+                end
+                local s = clusterSoftReqs[c.id]
+                if s then
+                    for reqId in pairs(s) do
+                        local p = pos[reqId]
+                        if p and p >= idx then return false end
+                    end
+                end
+            end
+            return true
+        end
+
+        local function pathCost(seq)
+            local first = seq[1]
+            local dFirst = worldDist(HBD, startInst, startX, startY, first.instance, first.cx, first.cy)
+            local cost = dFirst or 1e9
+            if dFirst and dFirst <= 220 then
+                cost = cost - 80 -- avoid walking away from a stop under the player's feet
+            end
+            for k = 1, #seq - 1 do
+                local a, b = seq[k], seq[k + 1]
+                local d = worldDist(HBD, a.instance, a.cx, a.cy, b.instance, b.cx, b.cy)
+                cost = cost + (d or 1e9)
+            end
+            if endAnchor then
+                local last = seq[#seq]
+                local dEnd = worldDist(HBD, last.instance, last.cx, last.cy, endAnchor.instance, endAnchor.wx, endAnchor.wy)
+                if dEnd then
+                    cost = cost + 0.45 * dEnd
+                end
+            end
+            return cost
+        end
+
+        local bestCost = pathCost(order)
+        local m = #order
+        for _ = 1, 4 do
+            local improved = false
+            -- Or-opt-1 relocation
+            for i = 1, m do
+                if improved then break end
+                for j = 1, m do
+                    if j ~= i then
+                        local cand = {}
+                        local item = order[i]
+                        for k = 1, m do
+                            if k ~= i then
+                                cand[#cand + 1] = order[k]
+                            end
+                        end
+                        table.insert(cand, j, item)
+                        if isValidOrder(cand) then
+                            local cCost = pathCost(cand)
+                            if cCost + 15 < bestCost then
+                                order = cand
+                                bestCost = cCost
+                                improved = true
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+            -- 2-opt segment reversal
+            if not improved then
+                for i = 1, m - 1 do
+                    if improved then break end
+                    for j = i + 1, m do
+                        local cand = {}
+                        for k = 1, i - 1 do cand[k] = order[k] end
+                        for k = i, j do cand[k] = order[i + j - k] end
+                        for k = j + 1, m do cand[k] = order[k] end
+                        if isValidOrder(cand) then
+                            local cCost = pathCost(cand)
+                            if cCost + 15 < bestCost then
+                                order = cand
+                                bestCost = cCost
+                                improved = true
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+            if not improved then break end
+        end
+    end
+
+    local ordered = {}
+    local fieldAreas, turninHubs = 0, 0
+    for _, c in ipairs(order) do
+        table.sort(c.entries, function(a, b) return a.origIndex < b.origIndex end)
+        for _, e in ipairs(c.entries) do
+            ordered[#ordered + 1] = e.step
+        end
+        if c.isObj then
+            fieldAreas = fieldAreas + 1
+        else
+            turninHubs = turninHubs + 1
+        end
+    end
+
+    table.sort(unclustered, function(a, b) return a.origIndex < b.origIndex end)
     for _, e in ipairs(unclustered) do
         ordered[#ordered + 1] = e.step
     end
 
-    return ordered, #clusters, curX, curY, curInst
+    return ordered, fieldAreas, turninHubs
 end
 
--- Reorder the active guide clone to:
---   done -> local pickups/standing turn-ins -> area-by-area multi-quest objectives -> batched turn-in hubs -> rest of chapter
+-- Reorder the active guide clone into a dependency-aware Giant-Circle zone loop:
+--   done -> area objectives + on-the-way turn-ins/handoffs -> rest of chapter
 -- Returns startStep, summary (or startStep, nil when no reordering was needed).
 function SmartStart:OptimizeRouteForQuestLog(guide)
     if not (guide and guide.steps and #guide.steps >= 2) or guide.empty then
@@ -585,16 +863,16 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
 
     local used = {}
     local doneSteps = {}
-    local phase1Entries = {}
-    local phase2Entries = {}
-    local phase3Entries = {}
+    local loopEntries = {}
+    local inLoop = {}
     local phase4Steps = {}
 
-    local plannedAcceptIds = {}
-    local handoffUnlockStep = {}
-    local phase2Prereq = {}
+    local function isOnlyPassiveSkill(a)
+        return a.passiveSkillObj > 0 and a.activeObj == 0 and a.readyTurnin == 0 and
+                   a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and a.unaccepted == 0
+    end
 
-    -- Pass 1: Done steps, unlearned profession steps, passed unowned steps, and Phase 1 local hub steps
+    -- Pass 1: Done steps, unlearned profession steps, passed unowned steps, and initial loop seeds
     for i, a in ipairs(analyses) do
         local dPlayer = worldDist(HBD, pInst, px, py, a.instance, a.wx, a.wy)
         local onlyUnlearned = a.unlearnedProf > 0 and a.unaccepted == 0 and a.activeObj == 0 and
@@ -607,178 +885,240 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
                                       a.unaccepted == 0 and a.activeObj == 0 and
                                       a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and
                                       a.passiveSkillObj == 0
+        local onlyPassiveSkill = isOnlyPassiveSkill(a)
 
         if onlyUnlearned or allDone or onlyMissingPassed then
             used[i] = true
             doneSteps[#doneSteps + 1] = a.step
-        elseif a.readyTurnin > 0 and a.pendingTurnin == 0 and a.activeObj == 0 and
-            a.passiveSkillObj == 0 and not a.unmetXP and dPlayer and dPlayer <= 120 then
-            -- Already standing right at the NPC to turn in a completed quest (with no incomplete turn-ins)
+        elseif a.activeObj > 0 and not a.unmetXP then
             used[i] = true
-            phase1Entries[#phase1Entries + 1] = a
-            for qid in pairs(a.acceptIds) do
-                plannedAcceptIds[qid] = true
+            loopEntries[#loopEntries + 1] = a
+            inLoop[i] = a
+        elseif a.readyTurnin > 0 and not onlyPassiveSkill and not a.unmetXP then
+            used[i] = true
+            loopEntries[#loopEntries + 1] = a
+            inLoop[i] = a
+        elseif a.pendingTurnin > 0 and a.activeObj == 0 and (a.pendingObj or 0) == 0 and
+            not onlyPassiveSkill and not a.unmetXP then
+            local hasActiveTurnin = false
+            for qid in pairs(a.turninIds) do
+                if snapshot.onQuest[qid] then
+                    hasActiveTurnin = true
+                    break
+                end
+            end
+            if hasActiveTurnin then
+                used[i] = true
+                loopEntries[#loopEntries + 1] = a
+                inLoop[i] = a
             end
         elseif a.unaccepted > 0 and a.activeObj == 0 and a.pendingTurnin == 0 and a.readyTurnin == 0 and
-            a.missingPassed == 0 and a.passiveSkillObj == 0 and not a.unmetXP and
+            a.missingPassed == 0 and not onlyPassiveSkill and not a.unmetXP and
             dPlayer and dPlayer <= 350 then
-            -- Local hub pickup before heading out to batch field objectives
             used[i] = true
-            phase1Entries[#phase1Entries + 1] = a
-            for qid in pairs(a.acceptIds) do
-                plannedAcceptIds[qid] = true
-            end
+            loopEntries[#loopEntries + 1] = a
+            inLoop[i] = a
         end
     end
 
-    -- Pass 2: Active field objectives + in-field chain handoffs (turnin + immediate followup accept)
-    for i, a in ipairs(analyses) do
-        if not used[i] then
-            if a.activeObj > 0 and not a.unmetXP then
-                used[i] = true
-                phase2Entries[#phase2Entries + 1] = a
-            elseif a.readyTurnin > 0 and a.unaccepted > 0 and a.pendingTurnin == 0 and
-                a.passiveSkillObj == 0 and not a.unmetXP then
-                used[i] = true
-                phase2Entries[#phase2Entries + 1] = a
-                for qid in pairs(a.acceptIds) do
-                    handoffUnlockStep[qid] = i
-                end
-            end
+    -- 1-hop same-zone chain expansion from quests accepted in the loop
+    local acceptedInLoop = {}
+    for _, a in ipairs(loopEntries) do
+        for qid in pairs(a.acceptIds) do
+            acceptedInLoop[qid] = acceptedInLoop[qid] or a
         end
     end
 
-    -- Pass 2b: Pull in objectives unlocked by local Phase 1 pickups or Phase 2 chain handoffs
+    -- Pass 2a: Pull in objectives unlocked by loop pickups/handoffs in the same zone
     for i, a in ipairs(analyses) do
-        if not used[i] and (a.pendingObj or 0) > 0 then
-            local unlockedBy
-            local shouldPull = false
+        if not used[i] and (a.pendingObj or 0) > 0 and not a.unmetXP and not isOnlyPassiveSkill(a) then
+            local unlocked = false
             for qid in pairs(a.objIds) do
-                if plannedAcceptIds[qid] then
-                    shouldPull = true
-                elseif handoffUnlockStep[qid] then
-                    shouldPull = true
-                    unlockedBy = handoffUnlockStep[qid]
+                local src = acceptedInLoop[qid]
+                if src and (not a.zone or not src.zone or a.zone == src.zone) then
+                    unlocked = true
+                    break
                 end
             end
-            if shouldPull then
+            if unlocked then
                 used[i] = true
-                phase2Entries[#phase2Entries + 1] = a
-                if unlockedBy then
-                    phase2Prereq[i] = unlockedBy
+                loopEntries[#loopEntries + 1] = a
+                inLoop[i] = a
+                for qid in pairs(a.acceptIds) do
+                    acceptedInLoop[qid] = acceptedInLoop[qid] or a
                 end
             end
         end
     end
 
-    -- Pass 3: Batched hub turn-in sweep (ready turn-ins + pending turn-ins tied to active/planned quests)
+    -- Pass 2b: Pull in same-zone turn-in stops whose turn-ins are 100% covered by active or loop-accepted quests
     for i, a in ipairs(analyses) do
-        if not used[i] and (a.readyTurnin > 0 or a.pendingTurnin > 0) and
-            a.activeObj == 0 and (a.pendingObj or 0) == 0 and
-            a.passiveSkillObj == 0 and not a.unmetXP then
-            local allowed = a.readyTurnin > 0
-            if not allowed then
-                for qid in pairs(a.turninIds) do
-                    if snapshot.onQuest[qid] or plannedAcceptIds[qid] or handoffUnlockStep[qid] then
-                        allowed = true
-                        break
-                    end
+        if not used[i] and a.pendingTurnin > 0 and a.activeObj == 0 and (a.pendingObj or 0) == 0 and
+            not a.unmetXP and not isOnlyPassiveSkill(a) then
+            local allCovered = true
+            local hasSameZoneAccepted = false
+            local anyTurnin = false
+            for qid in pairs(a.turninIds) do
+                anyTurnin = true
+                local src = acceptedInLoop[qid]
+                if not (snapshot.onQuest[qid] or src) then
+                    allCovered = false
+                    break
+                end
+                if src and (not a.zone or not src.zone or a.zone == src.zone) then
+                    hasSameZoneAccepted = true
                 end
             end
-            if allowed then
+            if anyTurnin and allCovered and hasSameZoneAccepted then
                 used[i] = true
-                phase3Entries[#phase3Entries + 1] = a
+                loopEntries[#loopEntries + 1] = a
+                inLoop[i] = a
             end
         end
     end
 
-    -- Pass 4: Remainder of chapter in original guide order
+    -- Pass 3: Remainder of chapter in original guide order
+    local stepToAnalysis = {}
     for i, a in ipairs(analyses) do
+        stepToAnalysis[a.step] = a
         if not used[i] then
             used[i] = true
             phase4Steps[#phase4Steps + 1] = a.step
         end
     end
 
-    if #phase1Entries + #phase2Entries + #phase3Entries == 0 then
+    if #loopEntries == 0 then
         return self:FindBestStep(guide), nil
     end
 
-    -- Order each phase geographically, chaining end coords from phase to phase
-    local curX, curY, curInst = px, py, pInst
-    local orderedPhase1, _, end1X, end1Y, end1Inst =
-        orderStepsByArea(phase1Entries, curX, curY, curInst, HBD, 200, false)
-    local orderedPhase2, phase2Areas, end2X, end2Y, end2Inst =
-        orderStepsByArea(phase2Entries, end1X, end1Y, end1Inst, HBD, 260, true, phase2Prereq)
-    local orderedPhase3, phase3Hubs =
-        orderStepsByArea(phase3Entries, end2X, end2Y, end2Inst, HBD, 200, false)
-
-    -- Final dependency safety check: ensure no Phase 1 or Phase 2 step turns in a quest
-    -- whose objective step appears later in Phase 2.
-    local stepToAnalysis = {}
-    for _, a in ipairs(analyses) do
-        stepToAnalysis[a.step] = a
-    end
-    local lastPhase2ObjPos = {}
-    for idx, s in ipairs(orderedPhase2) do
-        local a = stepToAnalysis[s]
-        if a then
-            for qid in pairs(a.objIds) do
-                lastPhase2ObjPos[qid] = idx
+    -- Choose endAnchor from the first positioned phase4 step matching pInst (preferring majority zone of loopEntries)
+    local zoneCounts = {}
+    local majorityZone, majorityCount = nil, 0
+    for _, a in ipairs(loopEntries) do
+        if a.zone then
+            local cnt = (zoneCounts[a.zone] or 0) + 1
+            zoneCounts[a.zone] = cnt
+            if cnt > majorityCount then
+                majorityCount = cnt
+                majorityZone = a.zone
             end
         end
     end
 
-    local safePhase1 = {}
-    local safePhase2 = {}
-    local deferredTurnins = {}
-
-    for _, s in ipairs(orderedPhase1) do
+    local endAnchor, fallbackAnchor
+    for _, s in ipairs(phase4Steps) do
         local a = stepToAnalysis[s]
-        local defer = false
-        if a then
-            for qid in pairs(a.turninIds) do
-                if lastPhase2ObjPos[qid] then
-                    defer = true
+        if a and a.wx and a.wy and a.instance and (not pInst or a.instance == pInst) then
+            if not fallbackAnchor then
+                fallbackAnchor = a
+            end
+            if majorityZone and a.zone == majorityZone then
+                endAnchor = a
+                break
+            end
+        end
+    end
+    endAnchor = endAnchor or fallbackAnchor
+
+    -- Build hard and soft prerequisite maps across loopEntries
+    local acceptStepByQuest = {}
+    local objStepsByQuest = {}
+    for _, a in ipairs(loopEntries) do
+        for qid in pairs(a.acceptIds) do
+            if not acceptStepByQuest[qid] or a.origIndex < acceptStepByQuest[qid] then
+                acceptStepByQuest[qid] = a.origIndex
+            end
+        end
+        for qid in pairs(a.objIds) do
+            objStepsByQuest[qid] = objStepsByQuest[qid] or {}
+            objStepsByQuest[qid][#objStepsByQuest[qid] + 1] = a.origIndex
+        end
+    end
+
+    local hardPrereqs = {}
+    local softPrereqs = {}
+    local function addEdge(tbl, fromIdx, toIdx)
+        if not fromIdx or not toIdx or fromIdx == toIdx then return end
+        tbl[toIdx] = tbl[toIdx] or {}
+        tbl[toIdx][fromIdx] = true
+    end
+
+    for _, a in ipairs(loopEntries) do
+        for qid in pairs(a.objIds) do
+            local accIdx = acceptStepByQuest[qid]
+            if accIdx and accIdx ~= a.origIndex then
+                addEdge(hardPrereqs, accIdx, a.origIndex)
+            end
+        end
+        for qid in pairs(a.turninIds) do
+            if not (snapshot.ready[qid] or isComplete(qid) or isTurnedIn(qid)) then
+                local objs = objStepsByQuest[qid]
+                if objs then
+                    for _, objIdx in ipairs(objs) do
+                        if objIdx ~= a.origIndex then
+                            addEdge(hardPrereqs, objIdx, a.origIndex)
+                        end
+                    end
+                end
+            end
+            local accIdx = acceptStepByQuest[qid]
+            if accIdx and accIdx ~= a.origIndex then
+                local dPlayerT = worldDist(HBD, pInst, px, py, a.instance, a.wx, a.wy)
+                if a.readyTurnin == 0 then
+                    addEdge(hardPrereqs, accIdx, a.origIndex)
+                elseif not dPlayerT or dPlayerT > 250 then
+                    -- Soft edge: batch courier follow-ups when not already standing next to the ready hub
+                    addEdge(softPrereqs, accIdx, a.origIndex)
+                end
+            end
+        end
+    end
+
+    local orderedLoop, fieldAreas, turninHubs =
+        orderZoneLoop(loopEntries, px, py, pInst, HBD, hardPrereqs, softPrereqs, endAnchor)
+
+    -- Final dependency safety check on orderedLoop: ensure no step turns in an incomplete quest
+    -- before its latest objective step in orderedLoop.
+    local maxPasses = #orderedLoop * 2
+    local pass = 0
+    while pass < maxPasses do
+        pass = pass + 1
+        local lastObjPos = {}
+        for idx, s in ipairs(orderedLoop) do
+            local a = stepToAnalysis[s]
+            if a then
+                for qid in pairs(a.objIds) do
+                    lastObjPos[qid] = idx
+                end
+            end
+        end
+        local moved = false
+        for idx, s in ipairs(orderedLoop) do
+            local a = stepToAnalysis[s]
+            if a then
+                local targetPos = idx
+                for qid in pairs(a.turninIds) do
+                    if not (snapshot.ready[qid] or isComplete(qid) or isTurnedIn(qid)) then
+                        local objPos = lastObjPos[qid]
+                        if objPos and objPos > targetPos then
+                            targetPos = objPos
+                        end
+                    end
+                end
+                if targetPos > idx then
+                    table.remove(orderedLoop, idx)
+                    table.insert(orderedLoop, targetPos, s)
+                    moved = true
                     break
                 end
             end
         end
-        if defer then
-            deferredTurnins[#deferredTurnins + 1] = s
-        else
-            safePhase1[#safePhase1 + 1] = s
-        end
-    end
-
-    for idx, s in ipairs(orderedPhase2) do
-        local a = stepToAnalysis[s]
-        local defer = false
-        if a then
-            for qid in pairs(a.turninIds) do
-                local objPos = lastPhase2ObjPos[qid]
-                if objPos and objPos > idx then
-                    defer = true
-                    break
-                end
-            end
-        end
-        if defer then
-            deferredTurnins[#deferredTurnins + 1] = s
-        else
-            safePhase2[#safePhase2 + 1] = s
-        end
-    end
-
-    for _, s in ipairs(deferredTurnins) do
-        orderedPhase3[#orderedPhase3 + 1] = s
+        if not moved then break end
     end
 
     local merged = {}
     for _, s in ipairs(doneSteps) do merged[#merged + 1] = s end
-    for _, s in ipairs(safePhase1) do merged[#merged + 1] = s end
-    for _, s in ipairs(safePhase2) do merged[#merged + 1] = s end
-    for _, s in ipairs(orderedPhase3) do merged[#merged + 1] = s end
+    for _, s in ipairs(orderedLoop) do merged[#merged + 1] = s end
     for _, s in ipairs(phase4Steps) do merged[#merged + 1] = s end
 
     -- Failsafe: guarantee exact step preservation
@@ -794,9 +1134,8 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     local startStep = math.max(1, math.min(#doneSteps + 1, #merged))
     local summary = {
         matchedQuests = matchedActiveCount,
-        pickupSteps = #safePhase1,
-        fieldAreas = phase2Areas,
-        turninHubs = phase3Hubs,
+        fieldAreas = fieldAreas,
+        turninHubs = turninHubs,
     }
     return startStep, summary
 end
@@ -861,7 +1200,7 @@ function SmartStart:Run(groupName)
 
     if summary and summary.matchedQuests and summary.matchedQuests > 0 then
         addon.comms.PrettyPrint(
-            L("Smart Sync loaded %s (step %d) — %d active quests across %d area(s), then %d turn-in hub(s)."),
+            L("Smart Sync loaded %s (step %d) — %d active quests routed across %d area(s) and %d turn-in stop(s)."),
             loaded and loaded.name or guide.name,
             targetStep,
             summary.matchedQuests,

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.5 (2026-12-21)
+
+- Replaced `SmartStart`'s rigid global phases (all objectives before all turn-ins) with a unified dependency-aware **Giant-Circle zone-loop router** (`orderZoneLoop`): completed turn-ins and handoff hubs are now visited smoothly on the way around a zone instead of being delayed behind distant hubs, while keeping area-by-area multi-quest objective clustering intact.
+- Added typed, dependency-safe clustering, soft/hard prerequisite edges (with cycle prevention) to batch courier follow-ups cleanly without holding back ready hubs under your feet, angular-momentum and end-anchor scoring to minimize U-turns and round trips, and dependency-respecting Or-opt-1 + 2-opt route refinement.
+- Added 1-hop same-zone chain expansion so newly unlocked follow-up objectives and fully covered turn-in hubs integrate into the current loop without pulling in late cross-zone hubs.
+- Allowed mixed hub steps (such as `Thunderbrew Distillery` with both a ready turn-in and an incomplete `Camping 101:` quest) into the loop while still deferring pure incomplete `Camping 101:` trainer steps.
+
 ## v1.0.4 (2026-12-21)
 
 - Fixed `SmartStart` route ordering so hub turn-in steps containing incomplete active quests (e.g., turning in `Frostmane Hold` / `Operation Recombobulation` at Kharanos) can no longer jump ahead of their field objective steps.
