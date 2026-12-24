@@ -745,7 +745,7 @@ end
 -- Reorder the active guide clone into a dependency-aware Giant-Circle zone loop:
 --   done -> area objectives + on-the-way turn-ins/handoffs -> rest of chapter
 -- Returns startStep, summary (or startStep, nil when no reordering was needed).
-function SmartStart:OptimizeRouteForQuestLog(guide)
+function SmartStart:OptimizeRouteForQuestLog(guide, savedStepIndex, preserveStepOnNoMatch)
     if not (guide and guide.steps and #guide.steps >= 2) or guide.empty then
         return nil, nil
     end
@@ -753,6 +753,7 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     -- Skip reordering for legacy guides using sticky/completewith/requires/label flow control
     for _, step in ipairs(guide.steps) do
         if step.sticky or step.completewith or step.requires or step.label then
+            if preserveStepOnNoMatch then return nil, nil end
             return self:FindBestStep(guide), nil
         end
     end
@@ -873,6 +874,7 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
     end
 
     if matchedActiveCount == 0 then
+        if preserveStepOnNoMatch then return nil, nil end
         return self:FindBestStep(guide), nil
     end
 
@@ -992,17 +994,28 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
         end
     end
 
-    -- Pass 3: Remainder of chapter in original guide order
+    -- Pass 3: Remainder of chapter in original guide order.
+    -- When re-routing mid-chapter, keep upcoming steps (>= savedStepIndex) ahead of
+    -- earlier skipped unaccepted steps so the loop finishes right into your next zone/hub.
     local stepToAnalysis = {}
+    local aheadSteps = {}
+    local skippedEarlierSteps = {}
     for i, a in ipairs(analyses) do
         stepToAnalysis[a.step] = a
         if not used[i] then
             used[i] = true
-            phase4Steps[#phase4Steps + 1] = a.step
+            if savedStepIndex and savedStepIndex > 1 and i < savedStepIndex then
+                skippedEarlierSteps[#skippedEarlierSteps + 1] = a.step
+            else
+                aheadSteps[#aheadSteps + 1] = a.step
+            end
         end
     end
+    for _, s in ipairs(aheadSteps) do phase4Steps[#phase4Steps + 1] = s end
+    for _, s in ipairs(skippedEarlierSteps) do phase4Steps[#phase4Steps + 1] = s end
 
     if #loopEntries == 0 then
+        if preserveStepOnNoMatch then return nil, nil end
         return self:FindBestStep(guide), nil
     end
 
@@ -1138,6 +1151,7 @@ function SmartStart:OptimizeRouteForQuestLog(guide)
 
     -- Failsafe: guarantee exact step preservation
     if #merged ~= #steps then
+        if preserveStepOnNoMatch then return nil, nil end
         return self:FindBestStep(guide), nil
     end
 

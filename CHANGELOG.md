@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.8 (2026-12-23)
+
+- Fixed Smart Quest-Log Sync so it now preserves and re-syncs your Giant-Circle route on login, `/reload`, and addon updates (including mid-chapter `guideStep > 1`, with a 2.5s cold-login Quest Log retry), instead of reverting to raw linear order and stranding earlier ready turn-ins behind your current step.
+- Updated mid-chapter re-routing (`SmartStart:OptimizeRouteForQuestLog`) to keep upcoming chapter steps (`>= savedStepIndex`) ahead of earlier skipped unaccepted steps so the route flows cleanly into the next zone/hub.
+- Preserved the saved step untouched on reload/login when no active quests match, for legacy flow-control guides, or on failsafe fallback.
+
 ## v1.0.7 (2026-12-23)
 
 - Fixed an `attempt to compare number with nil` Lua error in `addon.GetStepQuestReward` (`RXPGuides.lua`) when turning in optional (negative-ID / `skipIfMissing`) `.turnin` quests where `element.reward` is `nil`.

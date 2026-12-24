@@ -2256,31 +2256,48 @@ function addon:LoadGuide(guide, OnLoad)
         return addon:LoadGuide(addon.emptyGuide)
     end
 
+    if guideStepId then
+        for index, step in ipairs(guide.steps) do
+            if step.stepId == guideStepId then
+                guideStep = index
+                break
+            end
+        end
+    end
+
     if not guide.empty and addon.smartStart and addon.smartStart.OptimizeRouteForQuestLog and
-        (addon._forceSmartRoute or (not OnLoad and addon.settings.profile.smartQuestSync ~= false and guideStep == 1)) then
-        local smartStep, summary = addon.smartStart:OptimizeRouteForQuestLog(guide)
+        (addon._forceSmartRoute or addon.settings.profile.smartQuestSync ~= false) then
+        local preserveStep = OnLoad and not addon._forceSmartRoute
+        local smartStep, summary = addon.smartStart:OptimizeRouteForQuestLog(guide, guideStep, preserveStep)
         addon._lastSmartRouteSummary = summary
         if smartStep and smartStep >= 1 and smartStep <= #guide.steps then
             guideStep = smartStep
             guideStepId = nil
         end
-        if not addon._forceSmartRoute and summary and summary.matchedQuests and summary.matchedQuests > 0 and
+        if not addon._forceSmartRoute and not OnLoad and summary and summary.matchedQuests and summary.matchedQuests > 0 and
             addon.comms and addon.comms.PrettyPrint then
             addon.comms.PrettyPrint(
-                L("Synced %s to your Quest Log — %d active quests across %d area(s), then %d turn-in hub(s)."),
+                L("Synced %s to your Quest Log — %d active quests routed across %d area(s) and %d turn-in stop(s)."),
                 guide.name or "",
                 summary.matchedQuests,
                 summary.fieldAreas or 0,
                 summary.turninHubs or 0
             )
         end
-    end
-
-    if guideStepId then
-        for index, step in ipairs(guide.steps) do
-            if step.stepId == guideStepId then
-                guideStep = index
-                break
+        if preserveStep and not summary and not addon._loginSmartSyncScheduled and
+            C_Timer and C_Timer.After and addon.smartStart.GetQuestLogSnapshot then
+            local snap = addon.smartStart:GetQuestLogSnapshot()
+            if snap and snap.activeCount == 0 then
+                addon._loginSmartSyncScheduled = true
+                C_Timer.After(2.5, function()
+                    if addon.currentGuide and not addon.currentGuide.empty and
+                        addon.settings and addon.settings.profile and
+                        addon.settings.profile.smartQuestSync ~= false and
+                        addon.smartStart and addon.smartStart.GetQuestLogSnapshot and
+                        addon.smartStart:GetQuestLogSnapshot().activeCount > 0 then
+                        addon:ReloadGuide(true)
+                    end
+                end)
             end
         end
     end
