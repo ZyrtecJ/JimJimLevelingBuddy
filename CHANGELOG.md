@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.7 (2026-12-23)
+
+- Fixed an `attempt to compare number with nil` Lua error in `addon.GetStepQuestReward` (`RXPGuides.lua`) when turning in optional (negative-ID / `skipIfMissing`) `.turnin` quests where `element.reward` is `nil`.
+
 ## v1.0.6 (2026-12-21)
 
 - Added repeatable-quest filtering (`IsRepeatableQuest`, `HasCompletedQuestOnce`, `ShouldIgnoreRepeatableQuest`, `MarkQuestTurnedIn`, `MarkRepeatableQuest`) with per-character persistence in `JJLBCData.turnedInQuests`.

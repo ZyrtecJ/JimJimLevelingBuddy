@@ -292,7 +292,7 @@ function addon.GetStepQuestReward(titleOrId)
     end
     if not addon.settings.profile.enableQuestRewardAutomation then return 0,element end
 
-    return (element.reward >= 0 and element.reward or 0), element
+    return (type(element.reward) == "number" and element.reward >= 0 and element.reward or 0), element
 end
 
 function addon.IsPlayerSpell(id)

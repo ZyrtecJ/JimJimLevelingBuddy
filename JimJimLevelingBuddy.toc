@@ -3,7 +3,7 @@
 ## Title: JimJimLevelingBuddy
 ## Notes: In-game leveling, dungeon, and class quest guides for World of Warcraft: Forever
 ## Author: JimJim
-## Version: v1.0.6
+## Version: v1.0.7
 ## IconTexture: Interface\AddOns\JimJimLevelingBuddy\Textures\rxp_logo-64
 ## Category: Quests
 ## X-Category: Questing & Leveling
