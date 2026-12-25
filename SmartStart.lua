@@ -78,6 +78,28 @@ local function isCamping101Quest(el, step)
     return false
 end
 
+local function isClassTrainerElement(el)
+    if not (el and el.tag == "trainer" and not el.textOnly) then return false end
+    local text = type(el.text) == "string" and el.text or ""
+    if text:find("Camping 101", 1, true) or text:find("has no ", 1, true) or
+        text:find("Woo Ping", 1, true) or text:find("Buliwyf", 1, true) or
+        text:find("Ilyenia", 1, true) then
+        return false
+    end
+    return true
+end
+
+local function needsClassTraining(playerLevel)
+    if not playerLevel or playerLevel < 2 then return false end
+    local lastTrained = (JJLBCData and JJLBCData.lastTrainedLevel) or 1
+    return math.floor(playerLevel / 2) > math.floor(lastTrained / 2)
+end
+
+local function isTrainerStepDone(step)
+    return step and step.stepId and JJLBCData and JJLBCData.completedTrainerSteps and
+               JJLBCData.completedTrainerSteps[step.stepId] and true or false
+end
+
 local function hasUnmetXPReq(step, playerLevel)
     if not (step and step.elements and playerLevel) then return false end
     for _, el in ipairs(step.elements) do
@@ -313,6 +335,10 @@ function SmartStart:FindBestStep(guide)
                             break
                         end
                     end
+                elseif isClassTrainerElement(el) and needsClassTraining(playerLevel) and not isTrainerStepDone(step) then
+                    hasQuestGoal = true
+                    allSatisfied = false
+                    break
                 end
             end
             if hasQuestGoal then
@@ -795,12 +821,17 @@ function SmartStart:OptimizeRouteForQuestLog(guide, savedStepIndex, preserveStep
             satisfied = 0,
             unlearnedProf = 0,
             passiveSkillObj = 0,
+            unfinishedTrainer = 0,
             unmetXP = hasUnmetXPReq(step, playerLevel),
             hasQuestGoal = false,
         }
 
         if step.elements then
+            local trainerPending = needsClassTraining(playerLevel) and not isTrainerStepDone(step)
             for _, el in ipairs(step.elements) do
+                if trainerPending and isClassTrainerElement(el) then
+                    a.unfinishedTrainer = a.unfinishedTrainer + 1
+                end
                 local qid = el.questId
                 if qid and QUEST_TAGS[el.tag] and not el.textOnly and not el.skipIfMissing then
                     a.hasQuestGoal = true
@@ -933,14 +964,14 @@ function SmartStart:OptimizeRouteForQuestLog(guide, savedStepIndex, preserveStep
         local dPlayer = worldDist(HBD, pInst, px, py, a.instance, a.wx, a.wy)
         local onlyUnlearned = a.unlearnedProf > 0 and a.unaccepted == 0 and a.activeObj == 0 and
                                   a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and
-                                  a.passiveSkillObj == 0
+                                  a.passiveSkillObj == 0 and a.unfinishedTrainer == 0
         local allDone = a.satisfied > 0 and a.unaccepted == 0 and a.activeObj == 0 and
                             a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and
-                            a.missingPassed == 0 and a.passiveSkillObj == 0
+                            a.missingPassed == 0 and a.passiveSkillObj == 0 and a.unfinishedTrainer == 0
         local onlyMissingPassed = a.missingPassed > 0 and i <= highestFrontier and
                                       a.unaccepted == 0 and a.activeObj == 0 and
                                       a.readyTurnin == 0 and a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and
-                                      a.passiveSkillObj == 0
+                                      a.passiveSkillObj == 0 and a.unfinishedTrainer == 0
         local onlyPassiveSkill = isOnlyPassiveSkill(a)
 
         if onlyUnlearned or allDone or onlyMissingPassed then
@@ -971,6 +1002,11 @@ function SmartStart:OptimizeRouteForQuestLog(guide, savedStepIndex, preserveStep
         elseif a.unaccepted > 0 and a.activeObj == 0 and a.pendingTurnin == 0 and a.readyTurnin == 0 and
             a.missingPassed == 0 and not onlyPassiveSkill and not a.unmetXP and
             dPlayer and dPlayer <= 350 and isLocalPickupEligible(i, a) then
+            used[i] = true
+            loopEntries[#loopEntries + 1] = a
+            inLoop[i] = a
+        elseif a.unfinishedTrainer > 0 and not a.unmetXP and a.activeObj == 0 and a.pendingTurnin == 0 and
+            ((dPlayer and dPlayer <= 350) or (i <= highestFrontier and a.satisfied > 0)) then
             used[i] = true
             loopEntries[#loopEntries + 1] = a
             inLoop[i] = a
@@ -1287,3 +1323,180 @@ function SmartStart:Run(groupName)
     end
     return true
 end
+
+function SmartStart:InitLiveSync()
+    if self._liveSyncFrame then return end
+    if not CreateFrame then return end
+
+    local liveSyncFrame = CreateFrame("Frame")
+    self._liveSyncFrame = liveSyncFrame
+    local lastAutoResync = 0
+    local resyncScheduled = false
+    local zoneCheckScheduled = false
+    local incompleteCamping101 = {}
+
+    local function isDialogOpen()
+        local frames = { _G.GossipFrame, _G.QuestFrame, _G.MerchantFrame, _G.ClassTrainerFrame }
+        for _, f in ipairs(frames) do
+            if f and f:IsShown() then return true end
+        end
+        return false
+    end
+
+    local function canAutoSync()
+        if not (addon.settings and addon.settings.profile and addon.settings.profile.smartQuestSync ~= false) then
+            return false
+        end
+        if addon.isPaused or addon.isHidden then return false end
+        if InCombatLockdown and InCombatLockdown() then return false end
+        if IsInInstance and IsInInstance() then return false end
+        local guide = addon.currentGuide
+        if not (guide and not guide.empty and guide.steps and #guide.steps >= 2) then return false end
+        for _, step in ipairs(guide.steps) do
+            if step.sticky or step.completewith or step.requires or step.label then
+                return false
+            end
+        end
+        return true
+    end
+
+    local function isQuestOnActiveStep(qid)
+        if not (qid and addon.RXPFrame and addon.RXPFrame.activeSteps) then return false end
+        for _, step in pairs(addon.RXPFrame.activeSteps) do
+            for _, el in pairs(step.elements or {}) do
+                if el.questId == qid and QUEST_TAGS[el.tag] then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function isQuestInGuide(guide, qid)
+        if not (guide and guide.steps and qid) then return false end
+        for _, step in ipairs(guide.steps) do
+            for _, el in ipairs(step.elements or {}) do
+                if el.questId == qid and QUEST_TAGS[el.tag] then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function guideHasRemainingWorkInZone(guide, mapID)
+        if not (guide and guide.steps and mapID) then return false end
+        local snapshot = SmartStart:GetQuestLogSnapshot()
+        for _, step in ipairs(guide.steps) do
+            local inZone = false
+            for _, el in ipairs(step.elements or {}) do
+                if el.zone == mapID then
+                    inZone = true
+                    break
+                end
+            end
+            if inZone then
+                for _, el in ipairs(step.elements or {}) do
+                    local qid = el.questId
+                    if qid and QUEST_TAGS[el.tag] and not el.textOnly and not el.skipIfMissing then
+                        if not isUnlearnedProfession(el, step) and
+                            not isIgnoredRepeatable(qid, true) and
+                            not isTurnedIn(qid) then
+                            local inLog = snapshot.onQuest[qid] or isOnQuest(qid)
+                            local ready = snapshot.ready[qid] or isComplete(qid)
+                            if el.tag == "accept" and not inLog then
+                                return true
+                            elseif (el.tag == "complete" or el.tag == "finish") and inLog and not ready and
+                                not isCamping101Quest(el, step) then
+                                return true
+                            elseif el.tag == "turnin" and inLog and ready then
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function scheduleSilentResync(delay, retried)
+        if resyncScheduled or not (C_Timer and C_Timer.After) then return end
+        local now = GetTime and GetTime() or 0
+        if not retried and now - lastAutoResync < 5 then return end
+        resyncScheduled = true
+        C_Timer.After(delay or 1.5, function()
+            resyncScheduled = false
+            if not (addon.settings and addon.settings.profile and addon.settings.profile.smartQuestSync ~= false) then
+                return
+            end
+            if addon.isPaused or addon.isHidden then return end
+            if isDialogOpen() or (InCombatLockdown and InCombatLockdown()) then
+                if not retried then
+                    scheduleSilentResync(1.5, true)
+                end
+                return
+            end
+            if not canAutoSync() then return end
+            local tNow = GetTime and GetTime() or 0
+            if tNow - lastAutoResync < 5 then return end
+            lastAutoResync = tNow
+            addon:ReloadGuide(true)
+        end)
+    end
+
+    liveSyncFrame:RegisterEvent("QUEST_ACCEPTED")
+    liveSyncFrame:RegisterEvent("QUEST_TURNED_IN")
+    liveSyncFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    liveSyncFrame:RegisterEvent("QUEST_LOG_UPDATE")
+
+    liveSyncFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
+        if event == "QUEST_ACCEPTED" or event == "QUEST_TURNED_IN" then
+            if not canAutoSync() then return end
+            local qid = event == "QUEST_ACCEPTED" and (arg2 or arg1) or arg1
+            if qid and not isQuestOnActiveStep(qid) and isQuestInGuide(addon.currentGuide, qid) then
+                scheduleSilentResync(1.5)
+            end
+        elseif event == "QUEST_LOG_UPDATE" then
+            if not canAutoSync() then return end
+            local guide = addon.currentGuide
+            for _, step in ipairs(guide.steps) do
+                for _, el in ipairs(step.elements or {}) do
+                    local qid = el.questId
+                    if qid and isCamping101Quest(el, step) and isOnQuest(qid) then
+                        if isComplete(qid) then
+                            if incompleteCamping101[qid] then
+                                incompleteCamping101[qid] = nil
+                                if not isQuestOnActiveStep(qid) then
+                                    scheduleSilentResync(1.5)
+                                end
+                            end
+                        else
+                            incompleteCamping101[qid] = true
+                        end
+                    end
+                end
+            end
+        elseif event == "ZONE_CHANGED_NEW_AREA" then
+            if zoneCheckScheduled or not (C_Timer and C_Timer.After) then return end
+            zoneCheckScheduled = true
+            C_Timer.After(2.0, function()
+                zoneCheckScheduled = false
+                if not canAutoSync() then return end
+                local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+                if not mapID then return end
+                if guideHasRemainingWorkInZone(addon.currentGuide, mapID) then return end
+                local tNow = GetTime and GetTime() or 0
+                if tNow - lastAutoResync < 5 then return end
+                local best = SmartStart:PickBestGuide()
+                if best and (best.name ~= addon.currentGuide.name or best.group ~= addon.currentGuide.group) and
+                    guideHasRemainingWorkInZone(best, mapID) then
+                    lastAutoResync = tNow
+                    SmartStart:Run()
+                end
+            end)
+        end
+    end)
+end
+
+SmartStart:InitLiveSync()

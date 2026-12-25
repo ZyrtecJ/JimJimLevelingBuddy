@@ -1130,8 +1130,19 @@ local CLASS_TRAINERS = {
 addon.CLASS_TRAINERS = CLASS_TRAINERS
 
 local function isGenericTrainer(el)
-    return el and el.tag == "trainer" and not el.id and type(el.text) == "string" and
-               el.text:find("Train your new spells", 1, true) ~= nil
+    if not (el and el.tag == "trainer" and not el.id and type(el.text) == "string") then
+        return false
+    end
+    local text = el.text
+    if text:find("^Train at ") or text:find("has no ", 1, true) or
+        text:find("Camping 101", 1, true) or
+        text:find("in Sen'jin", 1, true) or text:find("in Stormwind", 1, true) or
+        text:find("in Ironforge", 1, true) or text:find("in Dun Morogh", 1, true) or
+        text:find("in Mulgore", 1, true) or text:find("in Thunder Bluff", 1, true) or
+        text:find("in Teldrassil", 1, true) or text:find("in Durotar", 1, true) then
+        return false
+    end
+    return true
 end
 
 local function finalizeStepWaypoints(step)

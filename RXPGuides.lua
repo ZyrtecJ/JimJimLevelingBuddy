@@ -1597,6 +1597,7 @@ function addon:OnInitialize()
     JJLBCData = JJLBCData or {}
     JJLBCData.exploredZones = JJLBCData.exploredZones or {}
     JJLBCData.turnedInQuests = JJLBCData.turnedInQuests or {}
+    JJLBCData.completedTrainerSteps = JJLBCData.completedTrainerSteps or {}
 
     local realm = _G.GetRealmName()
     JJLBData.realmData = JJLBData.realmData or {}
@@ -1998,6 +1999,7 @@ function addon:SKILL_LINES_CHANGED(...) addon.UpdateSkillData() end
 
 function addon:TRAINER_SHOW(...)
     trainerUpdate = GetTime()
+    addon._inClassTrainer = not (IsTradeskillTrainer and IsTradeskillTrainer())
     OnTrainer()
     if not addon.trainerFrame then
         addon.trainerFrame = CreateFrame("Frame", "JJLB_TrainerFrame",
@@ -2011,6 +2013,10 @@ function addon:TRAINER_CLOSED(...)
     if addon.trainerFrame then
         addon.trainerFrame:SetScript("OnUpdate", nil)
     end
+    if addon._inClassTrainer and JJLBCData then
+        JJLBCData.lastTrainedLevel = UnitLevel("player") or JJLBCData.lastTrainedLevel
+    end
+    addon._inClassTrainer = nil
 end
 
 function addon:PLAYER_LEVEL_UP(_, level)

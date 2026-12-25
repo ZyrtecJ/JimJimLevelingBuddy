@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.12 (2026-12-25)
+
+- Fixed live objective progress counters across `.complete` (OpenXP `: 10` format lines now update `x/y` in real time instead of staying static), `.finish` (live multi-objective progress summary), and `.collect` (clean inline `x/y`), and added `QUEST_WATCH_UPDATE` and `BAG_UPDATE_DELAYED` to `events.complete` / `events.finish`.
+- Fixed skipped `.trainer` steps: persisted per-character trained level (`JJLBCData.lastTrainedLevel`) and completed trainer steps (`JJLBCData.completedTrainerSteps`), expanded `GuideLoader.lua` class-trainer resolution to all starter-zone `.trainer` phrasings (e.g., `Inside Anvilmar`, `Level 4 spells`), and updated `SmartStart.lua` so uncompleted class-trainer steps are never marked `allDone` when you have new even-level spells to learn.
+- Added debounced, combat-safe live auto-sync (`SmartStart:InitLiveSync`) for out-of-order quest accepts/turn-ins, newly completed `Camping 101:` skill-ups, and zone changes when your current guide has no remaining work in the new zone.
+
 ## v1.0.11 (2026-12-24)
 
 - Fixed `SmartStart` local-pickup routing so future quest-chain follow-ups (e.g., `Kelsey Fargo: Accept The Big Picture`) can no longer jump ahead of active steps when you walk near their NPC: added a chapter-frontier guard (`i <= highestFrontier`), a preceding same-NPC uncompleted `.turnin` chain guard (including optional turn-ins like `Mining Consultant`), and a QuestieDB `IsDoable` prerequisite check when QuestieDB is installed.

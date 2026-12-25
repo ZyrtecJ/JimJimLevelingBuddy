@@ -119,9 +119,9 @@ events.buyUntilBroke = events.buy
 events.accept = {"QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "QUEST_LOG_UPDATE", UNIT_QUEST_LOG_CHANGED}
 events.turnin = {"QUEST_TURNED_IN","QUEST_LOG_UPDATE", UNIT_QUEST_LOG_CHANGED}
 if C_EventUtils and C_EventUtils.IsEventValid("STOP_MOVIE") then
-    events.complete = {"QUEST_LOG_UPDATE", "CINEMATIC_STOP", "STOP_MOVIE", UNIT_QUEST_LOG_CHANGED}
+    events.complete = {"QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "BAG_UPDATE_DELAYED", "CINEMATIC_STOP", "STOP_MOVIE", UNIT_QUEST_LOG_CHANGED}
 else
-    events.complete = {"QUEST_LOG_UPDATE", "CINEMATIC_STOP", UNIT_QUEST_LOG_CHANGED}
+    events.complete = {"QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "BAG_UPDATE_DELAYED", "CINEMATIC_STOP", UNIT_QUEST_LOG_CHANGED}
 end
 events.fp = {"UI_INFO_MESSAGE", "UI_ERROR_MESSAGE", "TAXIMAP_OPENED", "GOSSIP_SHOW", "TAXIMAP_CLOSED"}
 events.hs = "UNIT_SPELLCAST_SUCCEEDED"
@@ -1884,8 +1884,14 @@ function addon.UpdateQuestCompletionData(self)
             icon = addon.icons.combat
         end
         if element.rawtext then
-            t = fmt(element.rawtext, obj.numFulfilled,
-                                            obj.numRequired)
+            local fulfilled = isQuestComplete and obj.numRequired or obj.numFulfilled
+            if element.rawtext:find("%%", 1, true) then
+                t = fmt(element.rawtext, fulfilled, obj.numRequired)
+            elseif element.rawtext:find(":%s*%d+") then
+                t = element.rawtext:gsub(":%s*%d+", fmt(": %d/%d", fulfilled, obj.numRequired), 1)
+            else
+                t = fmt("%s (%d/%d)", element.rawtext, fulfilled, obj.numRequired)
+            end
         else
 
             if not obj.questie then
@@ -2159,6 +2165,7 @@ function addon.functions.finish(self, ...)
         else
             element.text = L("Complete") .. " *quest*"
         end
+        element.rawtext = element.text
         element.tooltipText = element.icon .. element.text
         return element
     end
@@ -2166,14 +2173,48 @@ function addon.functions.finish(self, ...)
     local step = element.step
     local id = element.questId
     if not id then return end
+    local prevText = element.text
     if element.requestFromServer then
         local qName = addon.GetQuestName(id, element)
         if qName then
-            element.text = element.text:gsub("%*quest%*", qName)
+            local base = (element.rawtext or element.text or ""):gsub("%*quest%*", qName)
+            element.rawtext = base
+            element.text = base
             element.tooltipText = element.icon .. element.text
             element.requestFromServer = nil
-            addon.UpdateStepText(self)
         end
+    end
+    if IsOnQuest(id) and not IsQuestTurnedIn(id) then
+        local baseText = (element.rawtext or element.text or "")
+        if not baseText:find("%*quest%*") then
+            local progress
+            if IsQuestComplete(id) then
+                progress = L("Complete")
+            else
+                local objs = addon.GetQuestObjectives(id, step.index)
+                if objs and #objs > 0 then
+                    local parts = {}
+                    for j = 1, #objs do
+                        local o = objs[j]
+                        if o then
+                            local req = o.numRequired or 1
+                            local ful = o.finished and req or (o.numFulfilled or 0)
+                            tinsert(parts, fmt("%d/%d", ful, req))
+                        end
+                    end
+                    if #parts > 0 then
+                        progress = table.concat(parts, ", ")
+                    end
+                end
+            end
+            if progress then
+                element.text = fmt("%s (%s)", baseText, progress)
+                element.tooltipText = element.icon .. element.text
+            end
+        end
+    end
+    if element.text ~= prevText then
+        addon.UpdateStepText(self)
     end
     if element.autoSkippedMissing and IsOnQuest(id) then
         element.autoSkippedMissing = nil
@@ -3508,12 +3549,16 @@ if objFlags is omitted or set to 0, element will complete if you have the quest 
         element.numRequired = count
     end
 
+    local prevText = element.text
     if numRequired <= 0 or element.hideText then
         element.textOnly = true
         if element.text then
             element.text = nil
             addon.UpdateStepText(self)
         end
+    elseif element.rawtext and not element.rawtext:find("\n", 1, true) and element.rawtext:find(":%s*%d+") then
+        element.text = element.rawtext:gsub(":%s*%d+", fmt(": %d/%d", count, numRequired), 1)
+        element.tooltipText = addon.icons.collect .. element.text
     elseif gameVersion and gameVersion > 90000 then
         if element.rawtext then
             element.tooltipText = addon.icons.collect .. element.rawtext
@@ -3536,7 +3581,7 @@ if objFlags is omitted or set to 0, element will complete if you have the quest 
         end
     end
 
-    if element.lastCount ~= count then addon.UpdateStepText(self) end
+    if element.lastCount ~= count or element.text ~= prevText then addon.UpdateStepText(self) end
     element.lastCount = count
     element.count = count
     if numRequired > 0 and count >= numRequired then
@@ -4051,10 +4096,24 @@ function addon.functions.trainer(self, ...)
     local event = ...
     local id = self.element.id
 
+    if (not event or event == "WindowUpdate") and JJLBCData and JJLBCData.completedTrainerSteps and
+        self.element.step and self.element.step.stepId and
+        JJLBCData.completedTrainerSteps[self.element.step.stepId] then
+        addon.SetElementComplete(self, true)
+        return
+    end
+
     if event == "TRAINER_SHOW" then
         self.element.activity = addon.GetNpcId()
     elseif event == "TRAINER_CLOSED" and (self.element.activity == id or not id) then
         self.element.activity = nil
+        if JJLBCData then
+            JJLBCData.lastTrainedLevel = UnitLevel("player") or JJLBCData.lastTrainedLevel
+            if self.element.step and self.element.step.stepId then
+                JJLBCData.completedTrainerSteps = JJLBCData.completedTrainerSteps or {}
+                JJLBCData.completedTrainerSteps[self.element.step.stepId] = true
+            end
+        end
         addon.SetElementComplete(self)
     end
 end
