@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.9 (2026-12-24)
+
+- Fixed prefix-`.goto` parent binding in `GuideLoader.lua` so quest and NPC waypoints bind to the objective they precede and clear as soon as that objective completes instead of lingering on an unrelated NPC (e.g., Deputy Willem on Step 17 after accepting `Brotherhood of Thieves`).
+- Added automatic class-trainer waypoint and trainer-name resolution (`addon.CLASS_TRAINERS`) for generic `.trainer >>Train your new spells` steps across all Alliance and Horde starter zones and capitals (e.g., pointing a Paladin to `Brother Sammuel, inside the Abbey` right after Deputy Willem).
+
 ## v1.0.8 (2026-12-23)
 
 - Fixed Smart Quest-Log Sync so it now preserves and re-syncs your Giant-Circle route on login, `/reload`, and addon updates (including mid-chapter `guideStep > 1`, with a 2.5s cold-login Quest Log retry), instead of reverting to raw linear order and stranding earlier ready turn-ins behind your current step.

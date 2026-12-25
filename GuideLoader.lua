@@ -880,6 +880,346 @@ function addon.SelectDefaultGuide()
     end
 end
 
+local CAPITAL_ZONES = {
+    [1450] = true, -- Moonglade
+    [1453] = true, -- Stormwind City
+    [1454] = true, -- Orgrimmar
+    [1455] = true, -- Ironforge
+    [1456] = true, -- Thunder Bluff
+    [1457] = true, -- Darnassus
+    [1458] = true, -- Undercity
+}
+
+local CLASS_TRAINERS = {
+    [1429] = { -- Elwynn Forest (Northshire Abbey + Goldshire)
+        WARRIOR = {
+            { name = "Llane Beshere", x = 50.24, y = 42.29, note = "inside the Abbey" },
+            { name = "Lyria Du Lac", x = 41.09, y = 65.77, note = "at the blacksmith" },
+        },
+        PALADIN = {
+            { name = "Brother Sammuel", x = 50.43, y = 42.12, note = "inside the Abbey" },
+            { name = "Brother Wilhelm", x = 41.10, y = 66.04, note = "at the blacksmith" },
+        },
+        HUNTER = {
+            { name = "Tordrin Sternblade", x = 51.21, y = 40.80, note = "by the Abbey" },
+            { name = "Josephine Carson", x = 41.15, y = 66.23, note = "by the blacksmith" },
+        },
+        ROGUE = {
+            { name = "Jorik Kerridan", x = 50.31, y = 39.92, note = "inside the Abbey" },
+            { name = "Keryn Sylvius", x = 43.87, y = 65.94, note = "upstairs in the inn" },
+        },
+        PRIEST = {
+            { name = "Priestess Anetta", x = 49.81, y = 39.49, note = "inside the Abbey" },
+            { name = "Priestess Josetta", x = 43.28, y = 65.72, note = "upstairs in the inn" },
+        },
+        MAGE = {
+            { name = "Khelden Bremen", x = 49.66, y = 39.40, note = "upstairs in the Abbey" },
+            { name = "Zaldimar Wefhellt", x = 43.25, y = 66.19, note = "upstairs in the inn" },
+        },
+        WARLOCK = {
+            { name = "Drusilla La Salle", x = 49.87, y = 42.65, note = "outside the Abbey" },
+            { name = "Maximillian Crowe", x = 44.39, y = 66.24, note = "basement of the inn" },
+        },
+    },
+    [1426] = { -- Dun Morogh (Coldridge Valley + Kharanos)
+        WARRIOR = {
+            { name = "Thran Khorman", x = 28.83, y = 67.24, note = "inside Anvilmar" },
+            { name = "Granis Swiftaxe", x = 47.36, y = 52.65, note = "inside the distillery" },
+        },
+        PALADIN = {
+            { name = "Bromos Grummner", x = 28.83, y = 68.33, note = "inside Anvilmar" },
+            { name = "Azar Stronghammer", x = 47.60, y = 52.08, note = "upstairs in the distillery" },
+        },
+        HUNTER = {
+            { name = "Thorgas Grimson", x = 29.18, y = 67.45, note = "inside Anvilmar" },
+            { name = "Grif Wildheart", x = 45.81, y = 53.04, note = "at the smithy" },
+        },
+        ROGUE = {
+            { name = "Solm Hargrin", x = 28.37, y = 67.51, note = "inside Anvilmar" },
+            { name = "Hogral Bakkan", x = 47.56, y = 52.61, note = "backroom of the distillery" },
+        },
+        PRIEST = {
+            { name = "Branstock Khalder", x = 28.60, y = 66.39, note = "inside Anvilmar" },
+            { name = "Maxan Anvol", x = 47.34, y = 52.19, note = "upstairs in the distillery" },
+        },
+        MAGE = {
+            { name = "Marryk Nurribit", x = 28.71, y = 66.37, note = "inside Anvilmar" },
+            { name = "Magis Sparkmantle", x = 47.50, y = 52.08, note = "upstairs in the distillery" },
+        },
+        WARLOCK = {
+            { name = "Alamar Grimm", x = 28.65, y = 66.14, note = "inside Anvilmar" },
+            { name = "Gimrizz Shadowcog", x = 47.34, y = 53.68, note = "basement of the distillery" },
+        },
+        SHAMAN = {
+            { name = "Teo Hammerstorm", x = 28.79, y = 66.18, note = "inside Anvilmar" },
+            { name = "Ingrid Dunwald", x = 47.58, y = 51.95, note = "in Kharanos" },
+        },
+    },
+    [1438] = { -- Teldrassil (Shadowglen + Dolanaar)
+        WARRIOR = {
+            { name = "Alyissia", x = 59.64, y = 38.44 },
+            { name = "Kyra Windblade", x = 56.22, y = 59.20 },
+        },
+        HUNTER = {
+            { name = "Ayanna Everstride", x = 58.66, y = 40.45 },
+            { name = "Dazalar", x = 56.69, y = 59.49 },
+        },
+        ROGUE = {
+            { name = "Frahun Shadewhisper", x = 59.64, y = 38.66 },
+            { name = "Jannok Breezesong", x = 56.38, y = 60.15 },
+        },
+        PRIEST = {
+            { name = "Shanda", x = 59.17, y = 40.44, note = "up the ramp" },
+            { name = "Laurna Morninglight", x = 55.56, y = 56.75, note = "upstairs in the inn" },
+        },
+        DRUID = {
+            { name = "Mardant Strongoak", x = 58.63, y = 40.29 },
+            { name = "Kal", x = 55.95, y = 61.55 },
+        },
+    },
+    [2521] = { -- Zephras Isle
+        WARRIOR = {
+            { name = "Blademaster Ren", x = 43.65, y = 24.11, note = "in the watchtower" },
+        },
+        HUNTER = {
+            { name = "Tai'ree Farsight", x = 42.49, y = 23.79 },
+        },
+        ROGUE = {
+            { name = "Akeri Duskblade", x = 43.74, y = 24.36, note = "in the watchtower" },
+        },
+        MAGE = {
+            { name = "Dorii Brightwhisper", x = 41.55, y = 23.68 },
+            { name = "Anathamaas Aetherwind", x = 65.91, y = 80.57 },
+        },
+        DRUID = {
+            { name = "Xyton Silverwind", x = 41.66, y = 23.33 },
+        },
+        SHAMAN = {
+            { name = "Windshaper Boro", x = 42.79, y = 23.58 },
+            { name = "Sessaria Skystride", x = 58.31, y = 78.51 },
+        },
+    },
+    [1411] = { -- Durotar (Valley of Trials + Razor Hill + Sen'jin)
+        WARRIOR = {
+            { name = "Frang", x = 42.89, y = 69.44 },
+            { name = "Tarshaw Jaggedscar", x = 54.18, y = 42.48, note = "in the barracks" },
+        },
+        HUNTER = {
+            { name = "Jen'shan", x = 42.84, y = 69.33 },
+            { name = "Thotar", x = 51.85, y = 43.49 },
+        },
+        ROGUE = {
+            { name = "Rwag", x = 41.28, y = 68.00, note = "in the Den" },
+            { name = "Kaplak", x = 51.98, y = 43.68 },
+        },
+        PRIEST = {
+            { name = "Ken'jai", x = 42.36, y = 68.81 },
+            { name = "Tai'jin", x = 54.26, y = 42.93, note = "in the barracks" },
+        },
+        SHAMAN = {
+            { name = "Shikrik", x = 42.39, y = 69.00 },
+            { name = "Swart", x = 54.42, y = 42.59 },
+        },
+        MAGE = {
+            { name = "Mai'ah", x = 42.51, y = 69.04 },
+            { name = "Un'Thuwa", x = 56.31, y = 75.11 },
+        },
+        WARLOCK = {
+            { name = "Nartok", x = 40.65, y = 68.52, note = "back of the cave" },
+            { name = "Dhugru Gorelust", x = 54.40, y = 41.22 },
+        },
+    },
+    [1420] = { -- Tirisfal Glades (Deathknell + Brill)
+        WARRIOR = {
+            { name = "Dannal Stern", x = 32.69, y = 65.56 },
+            { name = "Austil de Mon", x = 61.85, y = 52.54, note = "in the inn" },
+        },
+        PALADIN = {
+            { name = "Shari Stilwell", x = 60.22, y = 52.66 },
+        },
+        ROGUE = {
+            { name = "David Trias", x = 32.53, y = 65.65 },
+            { name = "Marion Call", x = 61.75, y = 52.27, note = "upstairs in the inn" },
+        },
+        PRIEST = {
+            { name = "Dark Cleric Duesten", x = 31.11, y = 66.03, note = "in the church" },
+            { name = "Dark Cleric Beryl", x = 61.57, y = 52.19, note = "upstairs in the inn" },
+        },
+        MAGE = {
+            { name = "Isabella", x = 30.93, y = 66.06, note = "in the church" },
+            { name = "Cain Firesong", x = 61.94, y = 52.45, note = "upstairs in the inn" },
+        },
+        WARLOCK = {
+            { name = "Maximillion", x = 30.91, y = 66.34 },
+            { name = "Rupert Boch", x = 61.59, y = 52.40, note = "upstairs in the inn" },
+        },
+    },
+    [1412] = { -- Mulgore (Camp Narache + Bloodhoof Village)
+        WARRIOR = {
+            { name = "Harutt Thunderhorn", x = 43.75, y = 76.72 },
+            { name = "Krang Stonehoof", x = 49.52, y = 60.59 },
+        },
+        HUNTER = {
+            { name = "Lanka Farshot", x = 43.96, y = 76.35 },
+            { name = "Yaw Sharpmane", x = 47.82, y = 55.69 },
+        },
+        SHAMAN = {
+            { name = "Meela Dawnstrider", x = 44.58, y = 76.56 },
+            { name = "Narm Skychaser", x = 48.39, y = 59.17 },
+            { name = "Palah Thunderhoof", x = 33.60, y = 22.40 },
+        },
+        DRUID = {
+            { name = "Gart Mistrunner", x = 44.65, y = 76.55 },
+            { name = "Gennia Runetotem", x = 48.48, y = 59.54 },
+            { name = "Hana Lighthoof", x = 33.42, y = 22.13 },
+        },
+    },
+    [1453] = { -- Stormwind City
+        WARRIOR = { { name = "Ander Germaine", x = 80.19, y = 61.26 } },
+        PALADIN = { { name = "Lord Grayson Shadowbreaker", x = 48.43, y = 50.22 } },
+        HUNTER = { { name = "Einris Brightspear", x = 67.35, y = 36.25 } },
+        ROGUE = { { name = "Lord Tony Romano", x = 80.28, y = 68.58 } },
+        PRIEST = { { name = "High Priestess Laurena", x = 49.53, y = 44.60 } },
+        MAGE = { { name = "Maginor Dumas", x = 49.25, y = 87.77 } },
+        WARLOCK = { { name = "Ursula Deline", x = 39.89, y = 84.19 } },
+        DRUID = { { name = "Sheldras Moontree", x = 35.84, y = 67.38 } },
+    },
+    [1455] = { -- Ironforge
+        WARRIOR = { { name = "Bilban Tosslespanner", x = 65.90, y = 88.41 } },
+        PALADIN = { { name = "Brandur Ironhammer", x = 23.13, y = 6.14 } },
+        HUNTER = { { name = "Regnus Thundergranite", x = 69.87, y = 82.90 } },
+        ROGUE = { { name = "Hulfdan Blackbeard", x = 51.96, y = 14.84 } },
+        PRIEST = { { name = "High Priest Rohan", x = 24.73, y = 8.16 } },
+        MAGE = { { name = "Bink", x = 27.25, y = 8.30 } },
+        WARLOCK = { { name = "Briarthorn", x = 50.35, y = 5.66 } },
+        SHAMAN = { { name = "Eldrun Stormbreaker", x = 47.10, y = 13.79 } },
+    },
+    [1457] = { -- Darnassus
+        PRIEST = { { name = "Priestess Alathea", x = 39.52, y = 81.20 } },
+        DRUID = { { name = "Mathrengyl Bearwalker", x = 35.37, y = 8.40 } },
+    },
+    [1454] = { -- Orgrimmar
+        WARRIOR = { { name = "Grezz Ragefist", x = 79.79, y = 31.42 } },
+        HUNTER = { { name = "Ormak Grimshot", x = 66.05, y = 18.53 } },
+        ROGUE = { { name = "Gest", x = 42.69, y = 51.48 } },
+        PRIEST = { { name = "Ur'kyo", x = 35.59, y = 87.82 } },
+        SHAMAN = { { name = "Kardris Dreamseeker", x = 38.80, y = 36.37 } },
+        MAGE = { { name = "Pephredo", x = 38.35, y = 85.56 } },
+        WARLOCK = { { name = "Grol'dar", x = 47.98, y = 45.93 } },
+    },
+    [1456] = { -- Thunder Bluff
+        WARRIOR = { { name = "Ker Ragetotem", x = 57.58, y = 85.50 } },
+        PALADIN = { { name = "Alodan the Hopeful", x = 23.91, y = 15.44 } },
+        PRIEST = { { name = "Miles Welsh", x = 25.32, y = 15.27 } },
+        SHAMAN = { { name = "Tigor Skychaser", x = 23.64, y = 18.79 } },
+        MAGE = { { name = "Archmage Shymm", x = 22.76, y = 14.53 } },
+        DRUID = { { name = "Turak Runetotem", x = 76.48, y = 27.22 } },
+    },
+    [1458] = { -- Undercity
+        WARRIOR = { { name = "Baltus Fowler", x = 47.40, y = 17.29 } },
+        PALADIN = { { name = "Garen Largo", x = 48.35, y = 14.27 } },
+        ROGUE = { { name = "Carolyn Ward", x = 83.86, y = 72.07 } },
+        PRIEST = { { name = "Father Lazarus", x = 47.57, y = 18.90 } },
+        MAGE = { { name = "Lexington Mortaim", x = 84.19, y = 15.58 } },
+        WARLOCK = { { name = "Kaal Soulreaper", x = 86.21, y = 15.93 } },
+    },
+    [1450] = { -- Moonglade
+        DRUID = { { name = "Loganaar", x = 52.53, y = 40.58 } },
+    },
+}
+addon.CLASS_TRAINERS = CLASS_TRAINERS
+
+local function isGenericTrainer(el)
+    return el and el.tag == "trainer" and not el.id and type(el.text) == "string" and
+               el.text:find("Train your new spells", 1, true) ~= nil
+end
+
+local function finalizeStepWaypoints(step)
+    local elems = step and step.elements
+    if not elems or #elems == 0 then return end
+
+    -- Pass 1: Bind prefix-.goto waypoints to the objective they precede
+    -- (so completed quest/NPC arrows clear instead of lingering on unrelated NPCs)
+    for i = 1, #elems do
+        local el = elems[i]
+        if el.tag == "goto" and el.textOnly and el.arrow and not el.radius and not el.dynamic then
+            local lastObj
+            for j = i + 1, #elems do
+                local nxt = elems[j]
+                if nxt.tag == "goto" then break end
+                if (nxt.text and not nxt.textOnly or nxt.dynamicText) and not isGenericTrainer(nxt) then
+                    lastObj = nxt
+                end
+            end
+            if lastObj then
+                el.parent = lastObj
+            end
+        end
+    end
+
+    -- Pass 2: Synthesize class-trainer waypoints and labels for generic .trainer steps
+    local playerClass = (UnitClass and select(2, UnitClass("player"))) or (addon.player and addon.player.class)
+    if not playerClass or not (addon.functions and addon.functions["goto"]) then return end
+
+    for i = #elems, 1, -1 do
+        local el = elems[i]
+        if isGenericTrainer(el) then
+            local refZone, refX, refY
+            for j = i - 1, 1, -1 do
+                local g = elems[j]
+                if g.tag == "goto" and g.zone and g.x and g.y then
+                    refZone, refX, refY = tonumber(g.zone), g.x, g.y
+                    break
+                end
+            end
+            if not refZone then
+                for j = i + 1, #elems do
+                    local g = elems[j]
+                    if g.tag == "goto" and g.zone and g.x and g.y then
+                        refZone, refX, refY = tonumber(g.zone), g.x, g.y
+                        break
+                    end
+                end
+            end
+
+            local list = refZone and CLASS_TRAINERS[refZone] and CLASS_TRAINERS[refZone][playerClass]
+            if list then
+                local maxDist = CAPITAL_ZONES[refZone] and 200 or 18
+                local best, bestDist
+                for _, t in ipairs(list) do
+                    local dx, dy = t.x - refX, t.y - refY
+                    local d = math.sqrt(dx * dx + dy * dy)
+                    if d <= maxDist and (not bestDist or d < bestDist) then
+                        bestDist = d
+                        best = t
+                    end
+                end
+                if best then
+                    local label = best.note and
+                                      fmt("|cRXP_FRIENDLY_%s|r, %s", best.name, best.note) or
+                                      fmt("|cRXP_FRIENDLY_%s|r", best.name)
+                    el.text = fmt("%s (%s)", el.text, label)
+                    el.tooltipText = (addon.icons and addon.icons.trainer or "") .. el.text
+
+                    local wp = addon.functions["goto"](
+                                   fmt(".goto %d,%.2f,%.2f", refZone, best.x, best.y),
+                                   nil,
+                                   tostring(refZone),
+                                   tostring(best.x),
+                                   tostring(best.y)
+                               )
+                    if wp and wp.wx and wp.wy then
+                        wp.tag = "goto"
+                        wp.step = step
+                        wp.parent = el
+                        tinsert(elems, i, wp)
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function parseLine(linetext,step,parsingLogic)
     if not parsingLogic then
         parsingLogic = addon.functions
@@ -1103,8 +1443,12 @@ function addon.ParseGuide(groupOrContent, text, defaultFor, isEmbedded, group, k
                 skip = true
             else
                 skip = false
-                if step and step.elements and #step.elements == 0 then
-                    step.hidewindow = true
+                if step and step.elements then
+                    if #step.elements == 0 then
+                        step.hidewindow = true
+                    else
+                        finalizeStepWaypoints(step)
+                    end
                 end
                 currentStep = currentStep + 1
                 guide.steps[currentStep] = {}
@@ -1154,6 +1498,9 @@ function addon.ParseGuide(groupOrContent, text, defaultFor, isEmbedded, group, k
         end
     end
     -- print(guide)
+    if step and step.elements and #step.elements > 0 then
+        finalizeStepWaypoints(step)
+    end
     addon.step = false
     if not guide.name then error(L('Guide has no name')) end
 
