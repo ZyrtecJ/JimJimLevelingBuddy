@@ -889,6 +889,45 @@ function SmartStart:OptimizeRouteForQuestLog(guide, savedStepIndex, preserveStep
                    a.pendingTurnin == 0 and (a.pendingObj or 0) == 0 and a.unaccepted == 0
     end
 
+    local function isLocalPickupEligible(i, a)
+        -- Do not pull pickups from ahead of the current chapter frontier
+        if i > highestFrontier and not (savedStepIndex and i <= savedStepIndex) then
+            return false
+        end
+
+        -- Do not pull a follow-up accept when the preceding step turns in a quest at the same NPC
+        local prev = analyses[i - 1]
+        if prev and prev.step and prev.step.elements then
+            local dPrev = worldDist(HBD, prev.instance, prev.wx, prev.wy, a.instance, a.wx, a.wy)
+            local sameNpc = (dPrev and dPrev <= 40) or
+                                (a.step.title and prev.step.title and a.step.title ~= "" and
+                                    a.step.title == prev.step.title)
+            if sameNpc then
+                for _, el in ipairs(prev.step.elements) do
+                    if el.tag == "turnin" and el.questId and not isTurnedIn(el.questId) then
+                        return false
+                    end
+                end
+            end
+        end
+
+        -- When QuestieDB is loaded, skip pickups whose prerequisites/level are not yet met
+        if addon.questieDB and type(addon.questieDB.GetQuest) == "function" and
+            type(addon.questieDB.IsDoable) == "function" then
+            for qid in pairs(a.acceptIds) do
+                local okQ, q = pcall(addon.questieDB.GetQuest, addon.questieDB, qid)
+                if okQ and q then
+                    local okD, doable = pcall(addon.questieDB.IsDoable, addon.questieDB, qid)
+                    if okD and not doable then
+                        return false
+                    end
+                end
+            end
+        end
+
+        return true
+    end
+
     -- Pass 1: Done steps, unlearned profession steps, passed unowned steps, and initial loop seeds
     for i, a in ipairs(analyses) do
         local dPlayer = worldDist(HBD, pInst, px, py, a.instance, a.wx, a.wy)
@@ -931,7 +970,7 @@ function SmartStart:OptimizeRouteForQuestLog(guide, savedStepIndex, preserveStep
             end
         elseif a.unaccepted > 0 and a.activeObj == 0 and a.pendingTurnin == 0 and a.readyTurnin == 0 and
             a.missingPassed == 0 and not onlyPassiveSkill and not a.unmetXP and
-            dPlayer and dPlayer <= 350 then
+            dPlayer and dPlayer <= 350 and isLocalPickupEligible(i, a) then
             used[i] = true
             loopEntries[#loopEntries + 1] = a
             inLoop[i] = a

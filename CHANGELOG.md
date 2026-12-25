@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.11 (2026-12-24)
+
+- Fixed `SmartStart` local-pickup routing so future quest-chain follow-ups (e.g., `Kelsey Fargo: Accept The Big Picture`) can no longer jump ahead of active steps when you walk near their NPC: added a chapter-frontier guard (`i <= highestFrontier`), a preceding same-NPC uncompleted `.turnin` chain guard (including optional turn-ins like `Mining Consultant`), and a QuestieDB `IsDoable` prerequisite check when QuestieDB is installed.
+
 ## v1.0.10 (2026-12-24)
 
 - Updated Active Target tracking (`Targeting.lua`) to track full NPC interactions (`QUEST_DETAIL`, `TRAINER_SHOW`, `QUEST_FINISHED`, `GOSSIP_CLOSED`, `MERCHANT_CLOSED`, `TRAINER_CLOSED`, `QUEST_ACCEPTED`, `QUEST_TURNED_IN`) and remove finished NPCs from Active Targets once their active-step tasks are complete.
