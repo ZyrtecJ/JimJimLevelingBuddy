@@ -25,6 +25,10 @@ addon.targeting.followMacroName = "RXPFollow"
 local announcedTargets = {}
 local macroTargets = {}
 local lowPrioTargets = {}
+local markedFriendlyNpcs = {}
+local pendingClearMarks = {}
+local activeInteractNpc
+local interactFinishPending = {}
 
 local proxmityPolling = {
     frequency = 0.25,
@@ -50,22 +54,148 @@ local pendingLeaderUpdate
 
 local UnitName = addon.GetUnitName
 
+local function isNpcDialogOpen()
+    local frames = { _G.GossipFrame, _G.QuestFrame, _G.MerchantFrame, _G.ClassTrainerFrame }
+    for _, frame in ipairs(frames) do
+        if frame and frame:IsShown() then
+            return true
+        end
+    end
+    return false
+end
+
+local function hasPendingStepWorkForNpc(npcName)
+    if not (npcName and addon.RXPFrame and addon.RXPFrame.activeSteps) then return false end
+    for _, step in pairs(addon.RXPFrame.activeSteps) do
+        for _, el in pairs(step.elements or {}) do
+            local parentDone = el.parent and (el.parent.completed or el.parent.skip)
+            if not el.completed and not el.skip and not parentDone then
+                if el.targets then
+                    for _, t in ipairs(el.targets) do
+                        if addon.GetCreatureName(t) == npcName then
+                            return true
+                        end
+                    end
+                elseif not el.textOnly and type(el.text) == "string" and
+                    (el.questId or el.tag == "trainer" or el.tag == "vendor") and
+                    el.text:find(npcName, 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function buildClearMarkPrefix(skipName, reserveLen)
+    local prefix = ""
+    local cleared = {}
+    local budget = 255 - (reserveLen or 0)
+    for name in pairs(pendingClearMarks) do
+        if name and name ~= skipName then
+            local chunk = fmt("/cleartarget\n/targetexact %s\n/tm 0\n", name)
+            if #prefix + #chunk <= budget then
+                prefix = prefix .. chunk
+                tinsert(cleared, name)
+            end
+        end
+    end
+    return prefix, cleared
+end
+
+local function clearUnitMarkerDirect(npcName)
+    if addon.game == "FOREVER" or addon.gameVersion >= 120000 then return end
+    if UnitName("target") == npcName then
+        local marker = GetRaidTargetIndex("target")
+        if marker and not addon.IsSecretValue(marker) then
+            SetRaidTarget("target", 0)
+        end
+    end
+    local nameplatesArray = GetNamePlates()
+    if not nameplatesArray then return end
+    for _, nameplate in ipairs(nameplatesArray) do
+        local unit = nameplate.namePlateUnitToken
+        if unit and UnitName(unit) == npcName then
+            local marker = GetRaidTargetIndex(unit)
+            if marker and not addon.IsSecretValue(marker) then
+                SetRaidTarget(unit, 0)
+            end
+        end
+    end
+end
+
+local function targetButtonPostClick(self)
+    local data = self.targetData
+    if data and data.kind == "clearmark" then
+        pendingClearMarks[data.name] = nil
+        markedFriendlyNpcs[data.name] = nil
+        self.clearedMarks = nil
+        C_Timer.After(0.05, function()
+            addon.targeting:UpdateTargetFrame()
+            addon.targeting:UpdateMacro()
+        end)
+        return
+    end
+
+    if self.clearedMarks and #self.clearedMarks > 0 then
+        for _, name in ipairs(self.clearedMarks) do
+            pendingClearMarks[name] = nil
+            markedFriendlyNpcs[name] = nil
+        end
+        self.clearedMarks = nil
+        C_Timer.After(0.1, function()
+            addon.targeting:UpdateTargetFrame()
+            addon.targeting:UpdateMacro()
+        end)
+    end
+
+    if data and data.kind == "friendly" and addon.settings.profile.enableTargetMarking then
+        if UnitName("target") == data.name then
+            local m = GetRaidTargetIndex("target")
+            if m and not addon.IsSecretValue(m) then
+                markedFriendlyNpcs[data.name] = true
+            else
+                markedFriendlyNpcs[data.name] = nil
+            end
+        end
+    end
+end
+
 function addon.targeting:ConfigureTargetButton(button, targetName, kind, index, marking)
+    if kind == "clearmark" then
+        local macrotext = fmt("/cleartarget\n/targetexact %s\n/tm 0\n/cleartarget", targetName)
+        button.clearedMarks = { targetName }
+        button:SetAttribute("type", "macro")
+        button:SetAttribute("macrotext", macrotext)
+        return
+    end
+
     local macrotext = "/cleartarget\n/targetexact " .. targetName
+    local clearedList
 
     -- Retail/Forever cannot SetRaidTarget automatically, leverage button
-    if (addon.game == "FOREVER" or addon.gameVersion >= 120000) and marking then
-        local markerIndex = self:GetMarkerIndex(kind, index)
-        if markerIndex then
-            -- Toggle Friendly markers
-            -- Keep Mob/Unitscan markers
-            -- >= 120000 requires ~N to prevent toggling
-            -- Forever requires ~N to prevent toggling
-            local markerPrefix = kind == "friendly" and "" or (addon.game == "FOREVER" and "!" or "~")
-            macrotext = macrotext .. "\n/tm " .. markerPrefix .. markerIndex
+    if addon.game == "FOREVER" or addon.gameVersion >= 120000 then
+        if marking then
+            local markerIndex = self:GetMarkerIndex(kind, index)
+            if markerIndex then
+                -- Toggle Friendly markers
+                -- Keep Mob/Unitscan markers
+                -- >= 120000 requires ~N to prevent toggling
+                -- Forever requires !N to prevent toggling
+                local markerPrefix = kind == "friendly" and "" or (addon.game == "FOREVER" and "!" or "~")
+                macrotext = macrotext .. "\n/tm " .. markerPrefix .. markerIndex
+            end
+        end
+        if next(pendingClearMarks) ~= nil then
+            local clearPrefix
+            clearPrefix, clearedList = buildClearMarkPrefix(targetName, #macrotext)
+            if clearPrefix ~= "" then
+                macrotext = clearPrefix .. macrotext
+            end
         end
     end
 
+    button.clearedMarks = clearedList
     button:SetAttribute("type", "macro")
     button:SetAttribute("macrotext", macrotext)
 end
@@ -77,15 +207,25 @@ function addon.targeting:Setup()
 
     self:RegisterEvent("PLAYER_REGEN_ENABLED")
 
-    -- Remove interacted target
+    -- NPC interaction tracking (start + finish)
     self:RegisterEvent("GOSSIP_SHOW")
     self:RegisterEvent("MERCHANT_SHOW")
+    self:RegisterEvent("QUEST_DETAIL")
     self:RegisterEvent("QUEST_PROGRESS")
     self:RegisterEvent("QUEST_GREETING")
     self:RegisterEvent("QUEST_COMPLETE")
+    self:RegisterEvent("TRAINER_SHOW")
+
+    self:RegisterEvent("GOSSIP_CLOSED")
+    self:RegisterEvent("MERCHANT_CLOSED")
+    self:RegisterEvent("QUEST_FINISHED")
+    self:RegisterEvent("TRAINER_CLOSED")
+    self:RegisterEvent("QUEST_ACCEPTED")
+    self:RegisterEvent("QUEST_TURNED_IN")
 
     self:RegisterEvent("PLAYER_TARGET_CHANGED")
     self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+    self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
     if addon.settings.profile.createFollowMacro then
         self:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -153,7 +293,6 @@ function addon.targeting:Setup()
 
     if addon.rares then
         self:LoadRares()
-        self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     end
 end
 
@@ -162,7 +301,7 @@ function addon.targeting.GetCurrentTargets() return targetList, mobList, unitsca
 local function shouldTargetCheck()
     return not IsInRaid() and not UnitOnTaxi("player") and not addon.isCastingHS and
                (next(unitscanList) ~= nil or next(mobList) ~= nil or next(targetList) ~= nil or next(rareTargets) ~= nil or
-                   next(proxmityPolling.scannedTargets) ~= nil)
+                   next(proxmityPolling.scannedTargets) ~= nil or next(pendingClearMarks) ~= nil)
 
 end
 
@@ -247,7 +386,20 @@ function addon.targeting:UpdateMacro(queuedTargets)
 
     if content then
         while #content > maxMacroSize do content = content:gsub("^\n?[^\n]*[\n]*", "") end
+        if (addon.isForever or addon.gameVersion >= 120000) and next(pendingClearMarks) ~= nil then
+            local clearPrefix = buildClearMarkPrefix(nil, #content + #targetMarker + 28)
+            if clearPrefix ~= "" then
+                content = clearPrefix .. content
+            end
+        end
         content = content .. targetMarker .. '\n/targetlasttarget [dead]'
+    elseif (addon.isForever or addon.gameVersion >= 120000) and next(pendingClearMarks) ~= nil then
+        local clearPrefix = buildClearMarkPrefix(nil, 12)
+        if clearPrefix ~= "" then
+            content = clearPrefix .. "/cleartarget"
+        else
+            content = fmt('//%s - %s', addon.title, L("current step has no configured targets")) -- TODO locale
+        end
     else
         content = fmt('//%s - %s', addon.title, L("current step has no configured targets")) -- TODO locale
     end
@@ -404,6 +556,15 @@ function addon.targeting:UPDATE_MOUSEOVER_UNIT()
 
     if not unitName then return end
 
+    if pendingClearMarks[unitName] then
+        local m = GetRaidTargetIndex(kind)
+        if not addon.IsSecretValue(m) and m == nil then
+            pendingClearMarks[unitName] = nil
+            markedFriendlyNpcs[unitName] = nil
+            self:UpdateTargetFrame()
+        end
+    end
+
     if addon.settings.profile.enableFriendlyTargeting then
         for i, name in ipairs(targetList) do
             if name == unitName then
@@ -462,6 +623,15 @@ function addon.targeting:PLAYER_TARGET_CHANGED()
 
     if not unitName then return end
 
+    if pendingClearMarks[unitName] then
+        local m = GetRaidTargetIndex(kind)
+        if not addon.IsSecretValue(m) and m == nil then
+            pendingClearMarks[unitName] = nil
+            markedFriendlyNpcs[unitName] = nil
+            self:UpdateTargetFrame()
+        end
+    end
+
     if addon.settings.profile.enableFriendlyTargeting then
         for i, name in ipairs(targetList) do
             if name == unitName then
@@ -508,35 +678,94 @@ function addon.targeting:PLAYER_TARGET_CHANGED()
     end
 end
 
-function addon.targeting:GOSSIP_SHOW()
-    if not addon.settings.profile.enableFriendlyTargeting then return end
-    local targetUnit = UnitName("target")
-    if not targetUnit then return end
-
-    local targetIndex
+local function isInTargetList(npcName)
     for i, name in ipairs(targetList) do
-        if name == targetUnit then
-            targetIndex = i
-            break
+        if name == npcName then return i end
+    end
+end
+
+function addon.targeting:OnNpcInteractStart()
+    if not addon.settings.profile.enableFriendlyTargeting then return end
+    local npcName = UnitName("npc") or UnitName("target")
+    if not npcName then return end
+
+    if isInTargetList(npcName) or markedFriendlyNpcs[npcName] then
+        activeInteractNpc = npcName
+    end
+
+    if UnitName("target") == npcName then
+        local m = GetRaidTargetIndex("target")
+        if m and not addon.IsSecretValue(m) then
+            markedFriendlyNpcs[npcName] = true
+        end
+    end
+end
+
+function addon.targeting:FinishNpcInteraction(npcName)
+    interactFinishPending[npcName] = nil
+    if not npcName or not addon.settings.profile.enableFriendlyTargeting then return end
+    if isNpcDialogOpen() then return end
+    if hasPendingStepWorkForNpc(npcName) then return end
+
+    local targetIndex = isInTargetList(npcName)
+    if targetIndex then
+        tremove(targetList, targetIndex)
+    end
+    proxmityPolling.scannedTargets[npcName] = nil
+
+    local wasMarked = markedFriendlyNpcs[npcName] ~= nil
+    if not wasMarked and UnitName("target") == npcName then
+        local marker = GetRaidTargetIndex("target")
+        if marker and not addon.IsSecretValue(marker) then
+            wasMarked = true
         end
     end
 
-    if not targetIndex then return end
+    if wasMarked then
+        if addon.game == "FOREVER" or addon.gameVersion >= 120000 then
+            pendingClearMarks[npcName] = true
+        else
+            clearUnitMarkerDirect(npcName)
+        end
+        markedFriendlyNpcs[npcName] = nil
+    end
 
-    tremove(targetList, targetIndex)
+    if activeInteractNpc == npcName then
+        activeInteractNpc = nil
+    end
+
     self:UpdateTargetFrame("target")
     self:UpdateMacro()
-
-    if addon.game == "FOREVER" or addon.gameVersion >= 120000 then return end
-    local marker = GetRaidTargetIndex("target")
-    if not marker or addon.IsSecretValue(marker) then return end
-    SetRaidTarget("target", 0)
 end
 
-addon.targeting.MERCHANT_SHOW = addon.targeting.GOSSIP_SHOW
-addon.targeting.QUEST_PROGRESS = addon.targeting.GOSSIP_SHOW
-addon.targeting.QUEST_GREETING = addon.targeting.GOSSIP_SHOW
-addon.targeting.QUEST_COMPLETE = addon.targeting.GOSSIP_SHOW
+function addon.targeting:OnNpcInteractEnd()
+    if not addon.settings.profile.enableFriendlyTargeting then return end
+    local npcName = activeInteractNpc or UnitName("npc") or UnitName("target")
+    if not npcName then return end
+    if not (isInTargetList(npcName) or markedFriendlyNpcs[npcName] or activeInteractNpc == npcName) then
+        return
+    end
+    if interactFinishPending[npcName] then return end
+    interactFinishPending[npcName] = true
+    C_Timer.After(0.15, function()
+        self:FinishNpcInteraction(npcName)
+    end)
+end
+
+addon.targeting.GOSSIP_SHOW = addon.targeting.OnNpcInteractStart
+addon.targeting.MERCHANT_SHOW = addon.targeting.OnNpcInteractStart
+addon.targeting.QUEST_DETAIL = addon.targeting.OnNpcInteractStart
+addon.targeting.QUEST_PROGRESS = addon.targeting.OnNpcInteractStart
+addon.targeting.QUEST_GREETING = addon.targeting.OnNpcInteractStart
+addon.targeting.QUEST_COMPLETE = addon.targeting.OnNpcInteractStart
+addon.targeting.TRAINER_SHOW = addon.targeting.OnNpcInteractStart
+
+addon.targeting.GOSSIP_CLOSED = addon.targeting.OnNpcInteractEnd
+addon.targeting.MERCHANT_CLOSED = addon.targeting.OnNpcInteractEnd
+addon.targeting.QUEST_FINISHED = addon.targeting.OnNpcInteractEnd
+addon.targeting.TRAINER_CLOSED = addon.targeting.OnNpcInteractEnd
+addon.targeting.QUEST_ACCEPTED = addon.targeting.OnNpcInteractEnd
+addon.targeting.QUEST_TURNED_IN = addon.targeting.OnNpcInteractEnd
 
 function addon.targeting.CheckTargetProximity()
     if not shouldTargetCheck() or not addon.settings.profile.showTargetingOnProximity or not addon.unitscanEnabled then return end
@@ -630,6 +859,10 @@ function addon.targeting:UpdateUnitList()
     local stepTargets = {}
 
     local function AddUnits(element, stepU, stepM, stepT)
+        if element.completed or element.skip or
+            (element.parent and (element.parent.completed or element.parent.skip)) then
+            return
+        end
         if element.unitscan then
             for _, t in ipairs(element.unitscan) do tinsert(stepU, addon.GetCreatureName(t)) end
         end
@@ -929,7 +1162,9 @@ local fOnEnter = function(self)
     GameTooltip:SetClampedToScreen(true)
     GameTooltip:ClearLines()
 
-    if self.targetData.kind == "friendly" then
+    if self.targetData.kind == "clearmark" then
+        GameTooltip:AddLine(fmt(L("%s (Done — click to clear mark)"), self.targetData.name), 0, 1, 0, true)
+    elseif self.targetData.kind == "friendly" then
         GameTooltip:AddLine(self.targetData.name, 0, 1, 0, true)
     else
         GameTooltip:AddLine(self.targetData.name, 1, 0, 0, true)
@@ -1200,6 +1435,7 @@ function addon.targeting:UpdateTargetFrame(selector)
 
             btn:SetScript("OnEnter", fOnEnter)
             btn:SetScript("OnLeave", fOnLeave)
+            btn:HookScript("PostClick", targetButtonPostClick)
 
             ht = btn:CreateTexture(nil, "HIGHLIGHT")
 
@@ -1268,6 +1504,7 @@ function addon.targeting:UpdateTargetFrame(selector)
             btn.GetUnitTexture = GetUnitTexture
             btn:SetScript("OnEnter", fOnEnter)
             btn:SetScript("OnLeave", fOnLeave)
+            btn:HookScript("PostClick", targetButtonPostClick)
 
             ht = btn:CreateTexture(nil, "HIGHLIGHT")
 
@@ -1279,7 +1516,7 @@ function addon.targeting:UpdateTargetFrame(selector)
         self:ConfigureTargetButton(btn, targetName, "friendly", friendlyTargetButtonIndex,
             addon.settings.profile.enableTargetMarking)
 
-        if btn.targetData and btn.targetData.name ~= targetName then
+        if btn.targetData and (btn.targetData.name ~= targetName or btn.targetData.kind ~= "friendly") then
             btn.placeholder:SetTexture(targetPlaceholder)
             btn.placeholder.isDefault = true
         end
@@ -1295,6 +1532,43 @@ function addon.targeting:UpdateTargetFrame(selector)
         end
 
         btn:Show()
+    end
+
+    if friendlyTargetButtonIndex == 0 and enemyTargetButtonIndex == 0 and
+        (addon.game == "FOREVER" or addon.gameVersion >= 120000) and
+        next(pendingClearMarks) ~= nil then
+        local npcName = next(pendingClearMarks)
+        if npcName then
+            friendlyTargetButtonIndex = 1
+            btn = friendlyTargetButtons[1]
+            if not btn then
+                btn = CreateFrame("Button", "RXPTargetFrame_FriendlyButton1", targetFrame,
+                                  "SecureActionButtonTemplate")
+                btn:SetAttribute("type", "macro")
+                btn:SetSize(25, 25)
+                if btn.RegisterForClicks then btn:RegisterForClicks("AnyUp", "AnyDown") end
+                tinsert(friendlyTargetButtons, btn)
+                RowifyTargets(targetFrame, btn, friendlyTargetButtons, "friendly")
+                btn.icon = btn:CreateTexture(nil, "BACKGROUND")
+                btn.placeholder = btn.icon
+                btn.icon:SetAllPoints(true)
+                btn.GetUnitTexture = GetUnitTexture
+                btn:SetScript("OnEnter", fOnEnter)
+                btn:SetScript("OnLeave", fOnLeave)
+                btn:HookScript("PostClick", targetButtonPostClick)
+                ht = btn:CreateTexture(nil, "HIGHLIGHT")
+                ht:SetAllPoints(true)
+                ht:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+                ht:SetBlendMode("ADD")
+            end
+            self:ConfigureTargetButton(btn, npcName, "clearmark", 1, false)
+            btn.placeholder:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+            btn.placeholder.isDefault = false
+            btn.placeholder:Show()
+            btn.icon = btn.placeholder
+            btn.targetData = { name = npcName, kind = "clearmark" }
+            btn:Show()
+        end
     end
 
     if friendlyTargetButtonIndex > 0 or enemyTargetButtonIndex > 0 then targetFrame:SetAlpha(1) end
@@ -1328,7 +1602,14 @@ function addon.targeting:UpdateTargetFrame(selector)
     end
 end
 
-function addon.targeting:ZONE_CHANGED_NEW_AREA() self:LoadRares() end
+function addon.targeting:ZONE_CHANGED_NEW_AREA()
+    wipe(pendingClearMarks)
+    wipe(markedFriendlyNpcs)
+    activeInteractNpc = nil
+    if addon.rares then
+        self:LoadRares()
+    end
+end
 
 function addon.targeting:LoadRares()
     if not addon.settings.profile.scanForRares or not addon.settings.profile.showTargetingOnProximity or

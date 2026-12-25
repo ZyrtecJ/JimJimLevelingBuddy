@@ -1138,8 +1138,9 @@ local function finalizeStepWaypoints(step)
     local elems = step and step.elements
     if not elems or #elems == 0 then return end
 
-    -- Pass 1: Bind prefix-.goto waypoints to the objective they precede
-    -- (so completed quest/NPC arrows clear instead of lingering on unrelated NPCs)
+    -- Pass 1: Bind prefix-.goto waypoints and unparented .target lines to their objective
+    -- (so completed quest/NPC arrows and Active Targets clear instead of lingering on unrelated NPCs)
+    local prevObj
     for i = 1, #elems do
         local el = elems[i]
         if el.tag == "goto" and el.textOnly and el.arrow and not el.radius and not el.dynamic then
@@ -1154,6 +1155,10 @@ local function finalizeStepWaypoints(step)
             if lastObj then
                 el.parent = lastObj
             end
+        elseif el.tag == "target" and not el.parent and prevObj then
+            el.parent = prevObj
+        elseif (el.text and not el.textOnly or el.dynamicText) and not isGenericTrainer(el) then
+            prevObj = el
         end
     end
 
@@ -1200,6 +1205,7 @@ local function finalizeStepWaypoints(step)
                                       fmt("|cRXP_FRIENDLY_%s|r", best.name)
                     el.text = fmt("%s (%s)", el.text, label)
                     el.tooltipText = (addon.icons and addon.icons.trainer or "") .. el.text
+                    el.targets = { best.name }
 
                     local wp = addon.functions["goto"](
                                    fmt(".goto %d,%.2f,%.2f", refZone, best.x, best.y),

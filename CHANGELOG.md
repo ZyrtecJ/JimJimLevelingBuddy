@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.10 (2026-12-24)
+
+- Updated Active Target tracking (`Targeting.lua`) to track full NPC interactions (`QUEST_DETAIL`, `TRAINER_SHOW`, `QUEST_FINISHED`, `GOSSIP_CLOSED`, `MERCHANT_CLOSED`, `TRAINER_CLOSED`, `QUEST_ACCEPTED`, `QUEST_TURNED_IN`) and remove finished NPCs from Active Targets once their active-step tasks are complete.
+- Automatically clears raid markers on finished NPCs: directly via `SetRaidTarget` on unprotected clients, and on WoW Forever (`16001`, where Blizzard restricts `SetRaidTarget` to hardware-click `/tm` macros) by prepending `/cleartarget /targetexact <NPC> /tm 0` to your next Active Target click and `RXPTargeting` macro, plus a 1-click green-check Clear Mark button when no next target remains.
+- Bound unparented `.target` lines to their preceding objective and added resolved class-trainer targets to generic `.trainer >>Train your new spells` steps in `GuideLoader.lua` so trainers appear in Active Targets automatically and clear when training finishes.
+
 ## v1.0.9 (2026-12-24)
 
 - Fixed prefix-`.goto` parent binding in `GuideLoader.lua` so quest and NPC waypoints bind to the objective they precede and clear as soon as that objective completes instead of lingering on an unrelated NPC (e.g., Deputy Willem on Step 17 after accepting `Brotherhood of Thieves`).
